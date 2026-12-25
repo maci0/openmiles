@@ -15,6 +15,12 @@ checked on every `make lint` and a new step is checked by writing it.
   PARSE       a workflow has no readable `run:` block (a step whose shell is
               assembled from an expression shellcheck cannot read), which
               means a step escaped the gate and has to be named here
+  PARSE       a non-blank line dedented to column 0 inside a block scalar:
+              YAML ends the scalar there, so the line escapes this gate
+              and the workflow may not parse at all
+  DRIFT       an `if:` names a `matrix.os` runner the matrix does not
+              declare, so the step it gates runs on no leg at all while
+              the job still passes on the legs that remain
 """
 
 from __future__ import annotations
@@ -26,7 +32,7 @@ import sys
 from pathlib import Path
 from typing import NamedTuple
 
-from gate_common import ROOT, deterministic_env, gate_parser, main_guard
+from gate_common import ROOT, deterministic_env, gate_parser, main_guard, rel_display
 
 WORKFLOWS = ROOT / ".github"
 
@@ -89,6 +95,10 @@ def workflow_files() -> list[Path]:
     dependabot.yml is yamllinted like the workflows and may gain `run:`
     blocks as ecosystems are added; checking it only when someone remembers
     means never.
+
+    Raises:
+        ValueError: no workflow files under .github.
+
     """
     found = sorted(
         path
@@ -97,7 +107,7 @@ def workflow_files() -> list[Path]:
         if path.is_file()
     )
     if not found:
-        message = f"no workflow files under {WORKFLOWS.relative_to(ROOT)}"
+        message = f"no workflow files under {rel_display(WORKFLOWS)}"
         raise ValueError(message)
     return found
 
@@ -107,6 +117,10 @@ def parse(path: Path) -> tuple[str, list[Block]]:
 
     Only the two `run:` shapes are read; a YAML anchor or expression body is
     reported, not passed over, since an unreadable step is unchecked.
+
+    Raises:
+        ValueError: a `run:` step has no readable shell on the same line.
+
     """
     lines = path.read_text(encoding="utf-8").splitlines()
     parts: list[str] = [BASH_DIRECTIVE, RUNNER_ENV]
@@ -127,7 +141,7 @@ def parse(path: Path) -> tuple[str, list[Block]]:
         if not scalar:
             # Bare `- run:`: an indicator on the next line or no value;
             # neither is readable here.
-            message = f"{path.relative_to(ROOT)}:{index + 1}: 'run:' with no shell on the same line"
+            message = f"{rel_display(path)}:{index + 1}: 'run:' with no shell on the same line"
             raise ValueError(message)
         if scalar in BLOCK_SCALARS:
             body, index = read_block(lines, index + 1, indent)
@@ -138,11 +152,10 @@ def parse(path: Path) -> tuple[str, list[Block]]:
             body.pop()
         if not body:
             message = (
-                f"{path.relative_to(ROOT)}:{index}: '{name or 'unnamed step'}' has an "
-                "empty run block"
+                f"{rel_display(path)}:{index}: '{name or 'unnamed step'}' has an empty run block"
             )
             raise ValueError(message)
-        where = f"{path.relative_to(ROOT)}: {name or 'unnamed step'}"
+        where = f"{rel_display(path)}: {name or 'unnamed step'}"
         # Blank lines between blocks keep shellcheck's line numbers readable;
         # the directive stays line 1.
         if len(parts) > 1:
@@ -154,7 +167,7 @@ def parse(path: Path) -> tuple[str, list[Block]]:
 
 
 def _windows_runners(lines: list[str]) -> bool:
-    """True when a `runs-on:` value or a matrix `os:` list names Windows.
+    """Check whether a `runs-on:` value or a matrix `os:` list names Windows.
 
     The word appears in comments and step text of non-Windows workflows, so
     only runner values are searched: a `runs-on:` line, or an `os:` matrix
@@ -187,7 +200,7 @@ def _windows_runners(lines: list[str]) -> bool:
 
 
 def _has_bash_default(lines: list[str]) -> bool:
-    """True when a `defaults:` block names `shell: bash`.
+    """Check whether a `defaults:` block names `shell: bash`.
 
     defaults.run.shell covers steps naming no shell. Only a key under
     `defaults:` counts, so one step's shell cannot pass as the default.
@@ -216,6 +229,81 @@ _OS_EQ_RE = re.compile(
 
 def _step_exempt(cond: str) -> bool:
     return bool(_OS_EQ_RE.search(cond)) and not WINDOWS_RUNNER_RE.search(cond)
+
+
+# A runner named in an `if:` against `matrix.os`, either side, quoted.
+_OS_EQ_VALUE_RE = re.compile(
+    r"(?:matrix\.os\s*==\s*['\"]([^'\"]+)['\"]"
+    r"|['\"]([^'\"]+)['\"]\s*==\s*matrix\.os)"
+)
+
+
+def _matrix_os_entries(lines: list[str]) -> list[str]:
+    """List the runners a matrix `os:` declares, in file order.
+
+    Only runner values count, as in `_windows_runners`: an inline list
+    (`os: [ubuntu-24.04, windows-2025]`) or one `- entry` per line. A
+    comment naming a runner is not a declaration.
+    """
+    os_re = re.compile(r"^[ \t]*(?:-[ \t]+)?os:[ \t]*(?P<vals>.*)$")
+    entries: list[str] = []
+    in_os_matrix = False
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("#"):
+            continue
+        vals = os_re.match(line)
+        if vals:
+            inline = vals.group("vals").strip()
+            if inline.startswith("["):
+                entries.extend(
+                    value.strip().strip("\"'")
+                    for value in inline.strip("[]").split(",")
+                    if value.strip()
+                )
+                in_os_matrix = False
+            else:
+                in_os_matrix = True
+            continue
+        if in_os_matrix:
+            if re.match(r"^[ \t]*-[ \t]+", line):
+                entries.append(stripped[1:].strip().strip("\"'"))
+                continue
+            if stripped:
+                in_os_matrix = False
+    return entries
+
+
+def matrix_problems(path: Path, lines: list[str]) -> list[str]:
+    """Report `matrix.os` literals no matrix entry declares.
+
+    A step gated `if: matrix.os == 'ubuntu-24.04'` runs nowhere once the
+    matrix line alone is bumped to a newer image: every gated step skips
+    on every leg and the job passes on the steps that remain, so lint (or
+    the shipped-mode tests) can stop running anywhere with no red step.
+    The literals inside `run:` blocks fail loud instead (the wrong branch
+    runs a command that refuses), so only `if:` lines are held here.
+    """
+    declared = _matrix_os_entries(lines)
+    if not declared:
+        return []
+    problems = []
+    for number, line in enumerate(lines, 1):
+        if line.strip().startswith("#"):
+            continue
+        cond = re.match(r"^[ \t]*(?:-[ \t]+)?if:[ \t]*(?P<cond>.*)$", line)
+        if cond is None:
+            continue
+        for match in _OS_EQ_VALUE_RE.finditer(cond.group("cond")):
+            runner = match.group(1) or match.group(2)
+            if runner not in declared:
+                problems.append(
+                    f"{path}:{number}: 'if:' names runner {runner!r}, which the "
+                    f"matrix does not declare ({', '.join(declared)}); the step "
+                    "it gates runs on no leg, so bump the matrix and its "
+                    "'if:' literals together"
+                )
+    return problems
 
 
 def _run_problem(
@@ -278,7 +366,7 @@ class _Step:
         return _run_problem(path, number, self.name, self.shell, self.pending)
 
     def close_problem(self, path: Path, *, bash_default: bool) -> str | None:
-        """The problem this step closes with, or None.
+        """Return the problem this step closes with, or None.
 
         None when it named a shell, inherits a bash default, or never
         runs on a Windows leg.
@@ -337,7 +425,15 @@ def read_block(lines: list[str], start: int, indent: int) -> tuple[list[str], in
 
     The first non-blank line sets the block's indentation; lines indented at
     least as far belong to it. A line at or left of the key's indent (e.g. a
-    sibling `name:`) ends it.
+    sibling `name:`) ends it. A non-blank line dedented to column 0 cannot
+    be a sibling key of a step nested under `jobs:` (whose keys sit at
+    column 0 only at the top level, where a bare shell word is not a key):
+    it is a dedented block line, which YAML would end the scalar at and
+    then fail to parse, so report it instead of silently truncating.
+
+    Raises:
+        ValueError: a non-blank line is dedented to column 0 in the block.
+
     """
     body: list[str] = []
     base: int | None = None
@@ -349,6 +445,14 @@ def read_block(lines: list[str], start: int, indent: int) -> tuple[list[str], in
             index += 1
             continue
         width = len(line) - len(line.lstrip())
+        if width == 0 and base is not None and ":" not in line:
+            message = (
+                f"line {index + 1}: dedented to column 0 inside a 'run:' "
+                f"block scalar: {line.strip()!r}; YAML ends the scalar "
+                "there, so the line escapes this gate and the workflow "
+                "may not parse"
+            )
+            raise ValueError(message)
         if width <= indent:
             break
         if base is None:
@@ -359,10 +463,14 @@ def read_block(lines: list[str], start: int, indent: int) -> tuple[list[str], in
 
 
 def shellcheck_enable() -> str:
-    """The optional checks, read from the Makefile's SHELLCHECK_ENABLE.
+    """Read the optional checks from the Makefile's SHELLCHECK_ENABLE.
 
     `make lint` and this gate must enable the same set, declared once in the
     Makefile.
+
+    Raises:
+        ValueError: no SHELLCHECK_ENABLE in the Makefile.
+
     """
     m = re.search(
         r"^SHELLCHECK_ENABLE := (\S+)$",
@@ -387,6 +495,7 @@ def check(shellcheck: Path, script: str, blocks: list[Block]) -> list[str]:
     proc = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
         [
             str(shellcheck),
+            "--norc",
             f"--enable={shellcheck_enable()}",
             "--format=gcc",
             "-",
@@ -421,16 +530,8 @@ def check(shellcheck: Path, script: str, blocks: list[Block]) -> list[str]:
     return findings
 
 
-def main() -> int:
-    parser = gate_parser(
-        PROG,
-        "Exit status: 0 every run block is clean, 1 one is not, 2 bad invocation.",
-        description=__doc__,
-    )
-    if isinstance(parser, int):
-        return parser
-    parser.parse_args()
-
+def _shellcheck_pin() -> str | None:
+    """Return the resolved shellcheck path, or None after reporting why not."""
     shellcheck = shutil.which("shellcheck")
     if shellcheck is None:
         print(
@@ -438,7 +539,7 @@ def main() -> int:
             "scripts/*.sh and the workflow run blocks",
             file=sys.stderr,
         )
-        return 1
+        return None
     # Findings depend on the analyzer version: assert the Makefile pin so a
     # standalone run cannot use a shellcheck `make check-host-tools` refuses.
     want_sc = re.search(
@@ -448,17 +549,27 @@ def main() -> int:
     )
     if want_sc is None:
         print("error: no SHELLCHECK_VERSION in the Makefile", file=sys.stderr)
-        return 1
+        return None
     # S603: a fixed argv list with no shell, running the shellcheck resolved above.
-    have_sc = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
-        [shellcheck, "--version"],
-        env=deterministic_env(),
-        capture_output=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=60,
-        check=False,
-    ).stdout
+    try:
+        have_sc = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
+            [shellcheck, "--version"],
+            env=deterministic_env(),
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+            check=False,
+        ).stdout
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        # Name the probe here: the gate's outer handler would report the
+        # exception with no operation, and the pin check below would
+        # misreport a hang as a version mismatch.
+        print(
+            f"error: shellcheck --version could not run ({exc}); the pin cannot be verified",
+            file=sys.stderr,
+        )
+        return None
     have_m = re.search(r"^version: (\S+)$", have_sc, re.MULTILINE)
     have_ver = have_m.group(1) if have_m else ""
     if have_ver != want_sc.group(1):
@@ -467,25 +578,51 @@ def main() -> int:
             "(see SHELLCHECK_VERSION in the Makefile)",
             file=sys.stderr,
         )
+        return None
+    return shellcheck
+
+
+def main() -> int:
+    """Run the gate: exit 0 when every run block is clean, 1 when one is not."""
+    parser = gate_parser(
+        PROG,
+        "Exit status: 0 every run block is clean, 1 one is not, 2 bad invocation.",
+        description=__doc__,
+    )
+    if isinstance(parser, int):
+        return parser
+    parser.parse_args()
+
+    shellcheck = _shellcheck_pin()
+    if shellcheck is None:
         return 1
 
     total = 0
     problems: list[str] = []
+    clean: list[str] = []
     for path in workflow_files():
         script, blocks = parse(path)
         total += len(blocks)
         findings = shell_problems(path, path.read_text(encoding="utf-8").splitlines())
+        findings += matrix_problems(path, path.read_text(encoding="utf-8").splitlines())
         findings += check(Path(shellcheck), script, blocks)
         if findings:
             problems.extend(findings)
             continue
-        print(f"{path.relative_to(ROOT)}: {len(blocks)} run block(s) clean")
+        clean.append(f"{rel_display(path)}: {len(blocks)} run block(s) clean")
 
     if problems:
+        # stdout stays the clean passing report; buffered per-file lines
+        # join the findings on stderr.
+        for line in clean:
+            print(line, file=sys.stderr)
         print(f"{len(problems)} shellcheck finding(s) in the workflow run blocks:", file=sys.stderr)
         for problem in problems:
             print(f"  {problem}", file=sys.stderr)
         return 1
+
+    for line in clean:
+        print(line)
 
     print(f"workflow shell: {total} run block(s) shellcheck clean")
     return 0

@@ -88,14 +88,14 @@ pub const Input = struct {
             allocator.destroy(self);
             return error.CaptureBufferAllocFailed;
         };
-        handle_registry.trackLiveHandle(self.allocator, .input, @intFromPtr(self));
+        handle_registry.trackLiveHandle(.input, @intFromPtr(self));
         return self;
     }
 
     pub fn deinit(self: *Input) void {
         // Claim by address first, touching no field, as Sample.deinit
         // does: a repeat release names freed memory.
-        if (!handle_registry.claimHandleRelease(self.allocator, .input, @intFromPtr(self))) {
+        if (!handle_registry.claimHandleRelease(.input, @intFromPtr(self))) {
             log("Input.deinit: this handle has already been released; the release is ignored\n", .{});
             return;
         }
@@ -103,7 +103,9 @@ pub const Input = struct {
         self.mutex.lockUncancelable(io);
         self.is_initialized = false;
         self.mutex.unlock(io);
-        _ = ma.ma_device_stop(&self.device);
+        if (ma.ma_device_stop(&self.device) != ma.MA_SUCCESS) {
+            log("Input.deinit: ma_device_stop failed; the device is uninitialized anyway so capture does not outlive the handle\n", .{});
+        }
         ma.ma_device_uninit(&self.device);
         self.buffer.deinit(self.allocator);
         self.snapshot.deinit(self.allocator);
@@ -112,6 +114,12 @@ pub const Input = struct {
 
     pub fn start(self: *Input) void {
         if (!self.is_initialized) return;
+        // A repeat start is the same operation: calling ma_device_start on
+        // a running capture device is at best wasted work and at worst a
+        // device error that would flip state back to stopped. The API layer
+        // already no-ops an in-state request; this guard keeps the engine
+        // entry itself safe for direct callers and concurrent duplicates.
+        if (@atomicLoad(i32, &self.state, .acquire) != 0) return;
         // Report "recording" only if the device started, else getInfo hands
         // out an empty buffer while state claims live capture.
         if (ma.ma_device_start(&self.device) == ma.MA_SUCCESS) {
@@ -123,10 +131,16 @@ pub const Input = struct {
 
     pub fn stop(self: *Input) void {
         if (!self.is_initialized) return;
-        if (ma.ma_device_stop(&self.device) != ma.MA_SUCCESS) {
-            log("Input.stop: ma_device_stop failed\n", .{});
+        if (@atomicLoad(i32, &self.state, .acquire) == 0) return;
+        // Store stopped only if the device stopped, as start() does in
+        // mirror: a failed stop leaves capture running, and reporting 0
+        // would wedge AIL_set_input_state's already-in-state no-op so the
+        // stop is never retried.
+        if (ma.ma_device_stop(&self.device) == ma.MA_SUCCESS) {
+            @atomicStore(i32, &self.state, 0, .release);
+        } else {
+            log("Input.stop: ma_device_stop failed; capture stays recording\n", .{});
         }
-        @atomicStore(i32, &self.state, 0, .release);
     }
 
     fn captureCallback(pDevice: ?*ma.ma_device, pOutput: ?*anyopaque, pInput: ?*const anyopaque, frameCount: ma.ma_uint32) callconv(.c) void {
@@ -153,7 +167,11 @@ pub const Input = struct {
             if (overflow >= self.buffer.items.len) {
                 self.buffer.clearRetainingCapacity();
             } else {
-                std.mem.copyForwards(u8, self.buffer.items[0..], self.buffer.items[overflow..]);
+                // Overlapping forward move: memmove is the copy the
+                // compiler may inline as one wide overlapping-safe shift;
+                // copyForwards spells the byte loop out per byte here.
+                const keep = self.buffer.items.len - overflow;
+                @memmove(self.buffer.items[0..keep], self.buffer.items[overflow..][0..keep]);
                 self.buffer.items.len -= overflow;
             }
         }

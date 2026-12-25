@@ -5,21 +5,44 @@
 //! tracked sound instances, and the cache / persist / per-label limit
 //! registries the `cache_sounds`, `purge_sounds`, `persist` and `set_limits`
 //! event steps maintain. `engine/event.zig` decodes an event string into
-//! steps; this module walks them and keeps the state they mutate. The AIL_*
-//! ABI reaches the decoder directly, the Miles* ABI through `enqueueParse`.
+//! steps; this module walks them and keeps the state they mutate, including
+//! the pending-enqueue builder tokens the AIL_* command-queue ABI in
+//! api/v9.zig delegates here. The AIL_* ABI reaches the decoder directly,
+//! the Miles* ABI through `enqueueParse`.
 
 const std = @import("std");
-const root = @import("../root.zig");
+// Leaf imports, not the root hub: the error setters come from their utils
+// owner (asi.zig/filter.zig pattern), and getMsCount64 from the clock leaf
+// (its elapsed-since-startup base lives there with the virtual-clock
+// installs that re-base it), so this file does not pull in the hub that
+// re-exports it.
+// io is the single-threaded global, as in input.zig.
+const clock_leaf = @import("../utils/clock.zig");
+const error_state = @import("../utils/error_state.zig");
+const io: std.Io = std.Io.Threaded.global_single_threaded.io();
+const log = @import("../utils/logger.zig").log;
+const textkey = @import("../utils/textkey.zig");
 const event_mod = @import("event.zig");
 const soundbank = @import("soundbank.zig");
+const alloc_mod = @import("../utils/allocator.zig");
+const limits = @import("../utils/limits.zig");
 
 // MILESEVENT_ENQUEUE_* flags (mss.h).
 pub const ENQUEUE_FREE_EVENT: i32 = 0x2;
 
-// MILESEVENTSOUNDSTATUS bitmask (mss.h).
-pub const STATUS_PENDING: i32 = 0x1;
-pub const STATUS_PLAYING: i32 = 0x2;
-pub const STATUS_COMPLETE: i32 = 0x4;
+// MILESEVENTSOUNDSTATUS states (mss.h): one bit each, so the backing
+// values double as the enumerate/stop filter mask bits; an instance is in
+// exactly one state, held as the enum, never a bare bitmask word. The
+// STATUS_* spellings stay as the mask values other callers compare against.
+pub const MilesSoundStatus = enum(i32) {
+    pending = 0x1, // MILESEVENTSOUNDSTATUS_PENDING
+    playing = 0x2, // MILESEVENTSOUNDSTATUS_PLAYING
+    complete = 0x4, // MILESEVENTSOUNDSTATUS_COMPLETE
+};
+
+pub const STATUS_PENDING: i32 = @backingInt(MilesSoundStatus.pending);
+pub const STATUS_PLAYING: i32 = @backingInt(MilesSoundStatus.playing);
+pub const STATUS_COMPLETE: i32 = @backingInt(MilesSoundStatus.complete);
 
 /// Hard bound on tracked sound instances. COMPLETE entries are reaped on
 /// creation and on the poll paths, but PENDING entries never expire: a game
@@ -49,7 +72,7 @@ const max_vars_per_system: usize = 4096;
 pub const SoundInstance = struct {
     queued_id: u64,
     instance_id: u64,
-    status: i32,
+    status: MilesSoundStatus,
     start_ms: u64,
     duration_ms: u32,
     sound_name: [:0]u8, // owned
@@ -73,11 +96,52 @@ pub const SoundInstance = struct {
 // `labelMatch`) let a glob body that rescans per retry pass the
 // enumeration perf gate on its short test labels, where the retry cost
 // is invisible whatever its shape on a long label.
+fn isAsciiBytes(s: []const u8) bool {
+    for (s) |c| if (c >= 0x80) return false;
+    return true;
+}
+
+// Case-insensitive glob by identity key: fold pattern and text as whole
+// strings (full case folding plus NFC, via textkey), then run the byte
+// glob over the folded forms, so a decomposed spelling matches the
+// precomposed text and accented capitals match their small forms, as the
+// label dedup and limit paths already agree. Folding whole strings (not
+// code point by code point) is what lets a combining sequence compose
+// before it is matched. '*' and '?' are ASCII and fold to themselves, and
+// no code point folds to either, so folding introduces no wildcards.
+// Pure-ASCII inputs take the byte glob directly, allocation-free and
+// unchanged. Invalid UTF-8 folds to its raw bytes, so the byte glob sees
+// the same legacy bytes as before.
 fn globMatch(pat: []const u8, text: []const u8) bool {
+    if (isAsciiBytes(pat) and isAsciiBytes(text)) return globMatchBytes(pat, text);
+    const stack_cap: usize = 512;
+    if (pat.len <= stack_cap and text.len <= stack_cap) {
+        var pbuf: [stack_cap]u8 = undefined;
+        var tbuf: [stack_cap]u8 = undefined;
+        if (textkey.writeFoldedIfFits(&pbuf, pat)) |fp| {
+            if (textkey.writeFoldedIfFits(&tbuf, text)) |ft| return globMatchBytes(fp, ft);
+        }
+    }
+    const alloc = std.heap.page_allocator;
+    const fp = textkey.allocFolded(alloc, pat) catch return globMatchBytes(pat, text);
+    defer alloc.free(fp);
+    const ft = textkey.allocFolded(alloc, text) catch return globMatchBytes(pat, text);
+    defer alloc.free(ft);
+    return globMatchBytes(fp, ft);
+}
+
+fn globMatchBytes(pat: []const u8, text: []const u8) bool {
     var pi: usize = 0;
     var ti: usize = 0;
     var star: ?usize = null;
+    // Index in `pat` of the byte after the recorded '*', kept with the
+    // '*' so the retry target needs no recomputation.
+    var star_next: usize = 0;
     var star_ti: usize = 0;
+    // Lowered pattern byte at `pi`, computed once per position: the
+    // star-retry path returns to the same byte after each failed
+    // attempt, so re-lowering it per attempt rescanned the same pair.
+    var pat_lower: u8 = if (pat.len > 0) std.ascii.toLower(pat[0]) else 0;
     // Each loop step is charged below, retries included, so a body that
     // rescans text per retry moves the counter on either path out of a
     // star (see the perf gate's long-label walk).
@@ -85,32 +149,93 @@ fn globMatch(pat: []const u8, text: []const u8) bool {
         enumerate_for_test_visits += 1;
         if (pi < pat.len and pat[pi] == '*') {
             star = pi;
+            star_next = pi + 1;
             star_ti = ti;
             pi += 1;
-        } else if (pi < pat.len and (pat[pi] == '?' or std.ascii.toLower(pat[pi]) == std.ascii.toLower(text[ti]))) {
-            const is_question = pat[pi] == '?';
-            pi += 1;
-            ti += 1;
-            // '?' is one character, not one byte: continuation bytes go with
-            // their lead byte, else it matches half a code point.
-            if (is_question) {
+            if (pi < pat.len) pat_lower = std.ascii.toLower(pat[pi]);
+        } else if (star != null and pi < pat.len and pi == star_next and pat_lower != '?' and pat_lower != '*') {
+            // Retry after a '*': find the next text position (at a
+            // character boundary, as '?' requires) whose lowered byte
+            // equals the lowered pattern byte, hoisted above so a retry
+            // does not re-lower the same pattern byte per attempt. The
+            // scan stops at the first continuation byte: a retry start
+            // is never mid-character, and the per-byte path resumes
+            // there on the next step.
+            const want = pat_lower;
+            var matched = false;
+            if (text[ti] & 0xC0 != 0x80 and std.ascii.toLower(text[ti]) == want) {
+                matched = true;
+            } else {
+                var scan = ti + 1;
+                // Stay on character boundaries: stop before a
+                // continuation byte and let the per-byte path take it
+                // (the retry only advances one character).
+                while (scan < text.len and text[scan] & 0xC0 != 0x80) : (scan += 1) {
+                    enumerate_for_test_visits += 1;
+                    if (std.ascii.toLower(text[scan]) == want) {
+                        matched = true;
+                        break;
+                    }
+                }
+                ti = scan;
+                if (!matched) {
+                    // No boundary match in this run: the anchor moves to
+                    // the run's end (every boundary in it mismatched the
+                    // pattern byte), and the next step resumes past the
+                    // continuation byte the scan stopped at.
+                    star_ti = ti;
+                    continue;
+                }
+            }
+            if (matched) {
+                // One byte consumed, as the per-byte path consumed it:
+                // a multi-byte character's remaining pattern bytes match
+                // its remaining text bytes on the next steps.
+                pi += 1;
+                ti += 1;
+                if (pi < pat.len) pat_lower = std.ascii.toLower(pat[pi]);
+                continue;
+            }
+        } else {
+            if (pi >= pat.len) {
+                if (star == null) return false;
+                // Pattern exhausted with text left: retry the suffix
+                // after the star from the next anchor character, as the
+                // mismatch path below does. An empty suffix (the star
+                // ends the pattern) absorbs the rest.
+                pi = star_next;
+                if (pi >= pat.len) return true;
+                star_ti += 1;
+                while (star_ti < text.len and text[star_ti] & 0xC0 == 0x80) : (star_ti += 1) {
+                    enumerate_for_test_visits += 1;
+                }
+                ti = star_ti;
+                pat_lower = std.ascii.toLower(pat[pi]);
+                continue;
+            }
+            if (pat[pi] == '?') {
+                pi += 1;
+                ti += 1;
                 while (ti < text.len and text[ti] & 0xC0 == 0x80) : (ti += 1) {
                     enumerate_for_test_visits += 1;
                 }
-            }
-        } else if (star) |s| {
-            pi = s + 1;
-            // The retry starts at a character boundary, like '?'. Restarting
-            // on a continuation byte lets a pattern byte match the tail of a
-            // character the pattern never named ("*\xA9b" matching
-            // "a<e-acute>b"), so a legacy-code-page label query would select
-            // instances whose labels it does not equal.
-            star_ti += 1;
-            while (star_ti < text.len and text[star_ti] & 0xC0 == 0x80) : (star_ti += 1) {
-                enumerate_for_test_visits += 1;
-            }
-            ti = star_ti;
-        } else return false;
+                if (pi < pat.len) pat_lower = std.ascii.toLower(pat[pi]);
+            } else if (pat_lower == std.ascii.toLower(text[ti])) {
+                pi += 1;
+                ti += 1;
+                if (pi < pat.len) pat_lower = std.ascii.toLower(pat[pi]);
+            } else if (star) |_| {
+                // Retry: restart the pattern after the star one
+                // character past the anchor, at a character boundary.
+                pi = star_next;
+                star_ti += 1;
+                while (star_ti < text.len and text[star_ti] & 0xC0 == 0x80) : (star_ti += 1) {
+                    enumerate_for_test_visits += 1;
+                }
+                ti = star_ti;
+                if (pi < pat.len) pat_lower = std.ascii.toLower(pat[pi]);
+            } else return false;
+        }
     }
     while (pi < pat.len and pat[pi] == '*') : (pi += 1) {
         // The tail skip charges one step per star, like the main loop:
@@ -126,8 +251,7 @@ fn globMatch(pat: []const u8, text: []const u8) bool {
 // comma-list wildcard grammar in mileseventsupport.cpp is richer; this
 // token-glob covers the common stop/enumerate-by-label case and beats
 // ignoring labels.)
-fn labelMatch(labels: []const u8, query: ?[*:0]const u8) bool {
-    const q = if (query) |p| std.mem.span(p) else "";
+fn labelMatchSpan(labels: []const u8, q: []const u8) bool {
     if (q.len == 0) return true;
     if (labels.len == 0) return false;
     // Charge this entry's tokenize scans (query span plus labels scan):
@@ -198,10 +322,10 @@ var state_mutex: std.Io.Mutex = .init;
 pub var enumerate_for_test_visits: usize = 0;
 
 pub fn stateLock() void {
-    state_mutex.lockUncancelable(root.io);
+    state_mutex.lockUncancelable(io);
 }
 pub fn stateUnlock() void {
-    state_mutex.unlock(root.io);
+    state_mutex.unlock(io);
 }
 
 pub var g_instances: std.ArrayListUnmanaged(*SoundInstance) = .empty;
@@ -232,30 +356,30 @@ const NameKey = struct {
 
     fn init(self: *NameKey, name: []const u8) void {
         self.* = .{};
-        if (name.len < self.buf.len) {
-            self.key = std.ascii.lowerString(&self.buf, name);
+        if (textkey.writeFoldedIfFits(&self.buf, name)) |key| {
+            self.key = key;
             return;
         }
         // Too long for the stack. A failed copy leaves the key empty, so the
         // name reads as absent (as after a failed insert). Log it: otherwise
         // an OOM miss is indistinguishable from a name never registered.
-        const dup = root.global_allocator.alloc(u8, name.len) catch |err| {
-            root.log("MilesEvents: cannot copy the probe key for a {d}-byte name ({any}); it reads as absent\n", .{ name.len, err });
+        const dup = textkey.allocFolded(alloc_mod.global_allocator, name) catch |err| {
+            log("MilesEvents: cannot copy the probe key for a {d}-byte name ({any}); it reads as absent\n", .{ name.len, err });
             return;
         };
         self.heap = dup;
-        self.key = std.ascii.lowerString(dup, name);
+        self.key = dup;
     }
 
     fn deinit(self: *NameKey) void {
-        if (self.heap) |h| root.global_allocator.free(h);
+        if (self.heap) |h| alloc_mod.global_allocator.free(h);
     }
 };
 
-/// An owned lowercased copy of `name`, for a registry key.
+/// An owned folded copy of `name`, for a registry key.
 fn lowerDupe(name: []const u8) ?[]u8 {
-    return std.ascii.allocLowerString(root.global_allocator, name) catch |err| {
-        root.log("MilesEvents: cannot copy registry key '{s}' ({any}); the entry is not stored\n", .{ name, err });
+    return textkey.allocFolded(alloc_mod.global_allocator, name) catch |err| {
+        log("MilesEvents: cannot copy registry key '{s}' ({any}); the entry is not stored\n", .{ name, err });
         return null;
     };
 }
@@ -286,12 +410,12 @@ fn cacheAdd(name: []const u8) void {
     while (g_cached.count() >= max_cached_sounds) {
         var it = g_cached.keyIterator();
         const victim = it.next() orelse break;
-        if (g_cached.fetchRemove(victim.*)) |kv| root.global_allocator.free(kv.key);
+        if (g_cached.fetchRemove(victim.*)) |kv| alloc_mod.global_allocator.free(kv.key);
     }
     const key = lowerDupe(name) orelse return;
-    g_cached.put(root.global_allocator, key, {}) catch |err| {
-        root.log("MilesEvents: cannot cache name '{s}' ({any}); it is not cached\n", .{ name, err });
-        root.global_allocator.free(key);
+    g_cached.put(alloc_mod.global_allocator, key, {}) catch |err| {
+        log("MilesEvents: cannot cache name '{s}' ({any}); it is not cached\n", .{ name, err });
+        alloc_mod.global_allocator.free(key);
     };
 }
 fn cacheRemove(name: []const u8) void {
@@ -299,13 +423,13 @@ fn cacheRemove(name: []const u8) void {
     probe.init(name);
     defer probe.deinit();
     if (g_cached.fetchRemove(probe.key)) |kv| {
-        root.global_allocator.free(kv.key);
+        alloc_mod.global_allocator.free(kv.key);
     }
 }
 pub fn cacheClear() void {
     var it = g_cached.keyIterator();
-    while (it.next()) |k| root.global_allocator.free(k.*);
-    g_cached.deinit(root.global_allocator);
+    while (it.next()) |k| alloc_mod.global_allocator.free(k.*);
+    g_cached.deinit(alloc_mod.global_allocator);
     g_cached = .empty;
 }
 
@@ -330,35 +454,40 @@ fn persistAdd(name: []const u8) void {
     // Refused, not evicted: MilesEnumeratePresetPersists walks by position,
     // so dropping the head would renumber entries under a walk in progress.
     if (g_persists.items.len >= max_persisted_count) {
-        root.log("MilesEvents: persist cap ({d}) reached; '{s}' is not recorded\n", .{ max_persisted_count, name });
+        log("MilesEvents: persist cap ({d}) reached; '{s}' is not recorded\n", .{ max_persisted_count, name });
         return;
     }
     const key = lowerDupe(probe.key) orelse return;
     // Index first: a failed append rolls the index entry back out, so the two
     // stores never disagree on what is recorded.
-    g_persist_index.put(root.global_allocator, key, {}) catch |err| {
-        root.log("MilesEvents: cannot record persist '{s}' ({any}); the persist is not recorded\n", .{ name, err });
-        root.global_allocator.free(key);
+    g_persist_index.put(alloc_mod.global_allocator, key, {}) catch |err| {
+        log("MilesEvents: cannot record persist '{s}' ({any}); the persist is not recorded\n", .{ name, err });
+        alloc_mod.global_allocator.free(key);
         return;
     };
-    errdefer if (g_persist_index.fetchRemove(key)) |kv| root.global_allocator.free(kv.key);
+    errdefer if (g_persist_index.fetchRemove(key)) |kv| alloc_mod.global_allocator.free(kv.key);
     // `dup` stays verbatim for enumeration ("SAVE1" enumerates as given,
     // dedups as "save1"); the index key above is the lowercased copy it owns.
-    const dup = root.global_allocator.dupeSentinel(u8, name, 0) catch |err| {
-        root.log("MilesEvents: cannot copy persist name '{s}' ({any}); the persist is not recorded\n", .{ name, err });
+    const dup = alloc_mod.global_allocator.dupeSentinel(u8, name, 0) catch |err| {
+        log("MilesEvents: cannot copy persist name '{s}' ({any}); the persist is not recorded\n", .{ name, err });
         return;
     };
-    g_persists.append(root.global_allocator, dup) catch |err| {
-        root.log("MilesEvents: cannot record persist '{s}' ({any}); the persist is not recorded\n", .{ name, err });
-        root.global_allocator.free(dup);
+    g_persists.append(alloc_mod.global_allocator, dup) catch |err| {
+        log("MilesEvents: cannot record persist '{s}' ({any}); the persist is not recorded\n", .{ name, err });
+        alloc_mod.global_allocator.free(dup);
     };
 }
 pub fn persistClear() void {
-    for (g_persists.items) |n| root.global_allocator.free(n);
-    g_persists.clearRetainingCapacity();
+    for (g_persists.items) |n| alloc_mod.global_allocator.free(n);
+    // deinit, not clearRetainingCapacity: the backing array at the 65536
+    // ceiling (512 KiB of pointers) must not outlive the cleared state
+    // until the next persist grows it again; `g_instances` clears the
+    // same way in shutdownAllSystems.
+    g_persists.deinit(alloc_mod.global_allocator);
+    g_persists = .empty;
     var it = g_persist_index.keyIterator();
-    while (it.next()) |k| root.global_allocator.free(k.*);
-    g_persist_index.deinit(root.global_allocator);
+    while (it.next()) |k| alloc_mod.global_allocator.free(k.*);
+    g_persist_index.deinit(alloc_mod.global_allocator);
     g_persist_index = .empty;
 }
 
@@ -370,8 +499,8 @@ var g_limits: std.StringHashMapUnmanaged(u32) = .empty;
 
 pub fn limitsClear() void {
     var it = g_limits.keyIterator();
-    while (it.next()) |k| root.global_allocator.free(k.*);
-    g_limits.deinit(root.global_allocator);
+    while (it.next()) |k| alloc_mod.global_allocator.free(k.*);
+    g_limits.deinit(alloc_mod.global_allocator);
     g_limits = .empty;
 }
 /// Install the per-label concurrent-sound caps from `"label count:label2 count2"`.
@@ -388,17 +517,17 @@ pub fn setLimits(limits_str: []const u8) u32 {
             // An empty segment is a trailing separator, not a malformed entry:
             // nothing is dropped.
             if (entry.len == 0) continue;
-            root.log("MilesSetSoundLabelLimits: entry '{s}' names no label; the cap is not applied\n", .{entry});
+            log("MilesSetSoundLabelLimits: entry '{s}' names no label; the cap is not applied\n", .{entry});
             dropped += 1;
             continue;
         };
         const count_s = pit.next() orelse {
-            root.log("MilesSetSoundLabelLimits: entry '{s}' names no count for label '{s}'; the cap is not applied\n", .{ entry, label });
+            log("MilesSetSoundLabelLimits: entry '{s}' names no count for label '{s}'; the cap is not applied\n", .{ entry, label });
             dropped += 1;
             continue;
         };
         const count = std.fmt.parseInt(u32, count_s, 10) catch |err| {
-            root.log("MilesSetSoundLabelLimits: count '{s}' for label '{s}' is not a number ({any}); the cap is not applied\n", .{ count_s, label, err });
+            log("MilesSetSoundLabelLimits: count '{s}' for label '{s}' is not a number ({any}); the cap is not applied\n", .{ count_s, label, err });
             dropped += 1;
             continue;
         };
@@ -413,18 +542,18 @@ pub fn setLimits(limits_str: []const u8) u32 {
             continue;
         }
         if (g_limits.count() >= max_label_limits) {
-            root.log("MilesSetSoundLabelLimits: label cap ({d}) reached; the cap for label '{s}' is not applied\n", .{ max_label_limits, label });
+            log("MilesSetSoundLabelLimits: label cap ({d}) reached; the cap for label '{s}' is not applied\n", .{ max_label_limits, label });
             dropped += 1;
             continue;
         }
         const key = lowerDupe(probe.key) orelse {
-            root.log("MilesSetSoundLabelLimits: cannot copy the name of label '{s}'; the cap is not applied\n", .{label});
+            log("MilesSetSoundLabelLimits: cannot copy the name of label '{s}'; the cap is not applied\n", .{label});
             dropped += 1;
             continue;
         };
-        g_limits.put(root.global_allocator, key, count) catch |err| {
-            root.global_allocator.free(key);
-            root.log("MilesSetSoundLabelLimits: cannot store the cap for label '{s}' ({any}); the cap is not applied\n", .{ label, err });
+        g_limits.put(alloc_mod.global_allocator, key, count) catch |err| {
+            alloc_mod.global_allocator.free(key);
+            log("MilesSetSoundLabelLimits: cannot store the cap for label '{s}' ({any}); the cap is not applied\n", .{ label, err });
             dropped += 1;
         };
     }
@@ -439,7 +568,7 @@ fn limitFor(label: []const u8) ?u32 {
 fn instanceHasLabel(inst: *const SoundInstance, label: []const u8) bool {
     var lit = std.mem.tokenizeAny(u8, inst.labels, ", ");
     while (lit.next()) |lbl| {
-        if (std.ascii.eqlIgnoreCase(lbl, label)) return true;
+        if (textkey.eqlFolded(lbl, label)) return true;
     }
     return false;
 }
@@ -537,7 +666,7 @@ fn enforceLimits(labels_in: []const u8) void {
     while (lit.next()) |lbl| {
         const lim = limitFor(lbl) orelse continue;
         for (caps[0..ncaps]) |c| {
-            if (std.ascii.eqlIgnoreCase(c.label, lbl)) break;
+            if (textkey.eqlFolded(c.label, lbl)) break;
         } else {
             if (ncaps < caps.len) {
                 caps[ncaps] = .{ .label = lbl, .lim = lim };
@@ -573,7 +702,7 @@ fn enforceLimits(labels_in: []const u8) void {
         var ilit = std.mem.tokenizeAny(u8, inst.labels, ", ");
         while (ilit.next()) |ilbl| {
             for (caps[0..ncaps], 0..) |c, ci| {
-                if (!std.ascii.eqlIgnoreCase(ilbl, c.label)) continue;
+                if (!textkey.eqlFolded(ilbl, c.label)) continue;
                 matched[ci] += 1;
                 if (c.lim <= 1) {
                     inst.evict_mark = true;
@@ -620,7 +749,7 @@ fn applyCacheStep(load: anytype, add: bool) void {
     var k: usize = 0;
     while (k < n) : (k += 1) {
         const p = list[k] orelse continue;
-        const name = std.mem.span(@as([*:0]const u8, @ptrCast(p)));
+        const name = limits.boundedCString(@ptrCast(p), limits.max_caller_string_bytes) orelse continue;
         if (add) cacheAdd(name) else cacheRemove(name);
     }
 }
@@ -642,7 +771,10 @@ pub fn setInstanceStartOffsetAt(inst: *SoundInstance, now: u64, offset: i32, is_
         @intCast(@max(offset, 0))
     else blk: {
         const rate: i64 = 44100;
-        break :blk @intCast(@divTrunc(@max(@as(i64, offset), 0) * 1000, rate));
+        // Round to nearest (22073 samples is 500.5 ms): truncation made the
+        // instance expire up to a ms early, half a ms of samples set back.
+        const samples: i64 = @max(@as(i64, offset), 0);
+        break :blk @intCast(@divTrunc(samples * 1000 + @divTrunc(rate, 2), rate));
     };
     const anchor: u64 = if (inst.paused) inst.paused_at_ms else now;
     inst.start_ms = if (anchor >= off_ms) anchor - off_ms else 0;
@@ -652,11 +784,11 @@ pub fn setInstanceStartOffsetAt(inst: *SoundInstance, now: u64, offset: i32, is_
 // caller's clock reading, so a caller walking g_instances for another reason
 // expires instances in that same visit.
 pub fn expireInstanceAt(inst: *SoundInstance, now: u64) void {
-    if (inst.status != STATUS_PLAYING) return;
+    if (inst.status != .playing) return;
     // Not wrapping: a virtual clock rebases the ms counter, so under `-%` an
     // instance started before the rebase would complete on the first poll.
     const elapsed: u64 = if (now > inst.start_ms) @intCast(now - inst.start_ms) else 0;
-    if (elapsed >= inst.duration_ms) inst.status = STATUS_COMPLETE;
+    if (elapsed >= inst.duration_ms) inst.status = .complete;
 }
 
 /// Expire every PLAYING instance against `now`, free the ones now COMPLETE,
@@ -669,11 +801,11 @@ pub fn expireAndReapInstances(now: u64) u32 {
     var w: usize = 0;
     for (g_instances.items) |inst| {
         expireInstanceAt(inst, now);
-        if (inst.status == STATUS_COMPLETE) {
+        if (inst.status == .complete) {
             destroyInstance(inst);
             continue;
         }
-        if (inst.status == STATUS_PLAYING) playing += 1;
+        if (inst.status == .playing) playing += 1;
         g_instances.items[w] = inst;
         w += 1;
     }
@@ -682,9 +814,189 @@ pub fn expireAndReapInstances(now: u64) u32 {
 }
 
 pub fn destroyInstance(inst: *SoundInstance) void {
-    root.global_allocator.free(inst.sound_name);
-    root.global_allocator.free(inst.labels);
-    root.global_allocator.destroy(inst);
+    alloc_mod.global_allocator.free(inst.sound_name);
+    alloc_mod.global_allocator.free(inst.labels);
+    alloc_mod.global_allocator.destroy(inst);
+}
+
+// Queue/instance sweeps and counts the Miles* ABI delegates to, so
+// api/miles.zig holds wrappers only and never mutates g_instances
+// storage (its header contract). Semantics match the former inline
+// api bodies exactly. Caller holds state_mutex, as every other
+// g_instances walk here does.
+pub fn beginQueueProcessing(now: u64) void {
+    for (g_instances.items) |inst| {
+        if (inst.status == .pending) {
+            inst.status = .playing;
+            // An instance paused before its queue turn keeps the pause: stamping
+            // start_ms would let it expire while the caller holds it suspended.
+            if (inst.paused) inst.paused_at_ms = now else inst.start_ms = now;
+        }
+    }
+}
+
+pub fn completeQueueProcessing(now: u64) void {
+    // One pass, one clock reading: expireAndReapInstances expires and drops
+    // each instance in the same visit; its playing count is unused here.
+    _ = expireAndReapInstances(now);
+}
+
+pub fn clearQueue() void {
+    for (g_instances.items) |inst| destroyInstance(inst);
+    g_instances.clearRetainingCapacity();
+}
+
+// Stop matching instances with one forward compaction: survivors shift
+// down in place (id-ordered, as in expireAndReapInstances) and the tail
+// shrinks once, not O(removed * live) orderedRemove memmoves. Destroys
+// run in the same order; the query is read only from the caller's
+// snapshot (the api snapshots it because the query may alias a freed
+// sound_name). Returns the count stopped.
+pub fn stopInstances(query: []const u8, filter: u64) u64 {
+    var n: u64 = 0;
+    var w: usize = 0;
+    for (g_instances.items) |inst| {
+        if (matchFilterSpan(inst, query, filter)) {
+            destroyInstance(inst);
+            n += 1;
+        } else {
+            g_instances.items[w] = inst;
+            w += 1;
+        }
+    }
+    g_instances.shrinkRetainingCapacity(w);
+    return n;
+}
+
+pub fn pauseInstances(query: []const u8, filter: u64, now: u64) u64 {
+    var n: u64 = 0;
+    for (g_instances.items) |inst| {
+        if (inst.paused) continue;
+        if (!matchFilterSpan(inst, query, filter)) continue;
+        inst.paused = true;
+        inst.paused_at_ms = now;
+        n += 1;
+    }
+    return n;
+}
+
+pub fn resumeInstances(query: []const u8, filter: u64, now: u64) u64 {
+    var n: u64 = 0;
+    for (g_instances.items) |inst| {
+        if (!inst.paused) continue;
+        if (!matchFilterSpan(inst, query, filter)) continue;
+        inst.paused = false;
+        if (now > inst.paused_at_ms) inst.start_ms += now - inst.paused_at_ms;
+        n += 1;
+    }
+    return n;
+}
+
+// Next matching instance past `after_id` for one enumerate walk step:
+// binary-search to the suffix past the cursor, then one forward pass
+// expiring each visited instance inline (expiry only stamps COMPLETE;
+// reaping stays with the poll sweeps, so the list is not compacted under
+// the enumeration). Caller holds state_mutex.
+pub fn findNextInstance(after_id: u64, query: []const u8, filter: u64, now: u64) ?*SoundInstance {
+    var start: usize = 0;
+    if (after_id != 0) {
+        var lo: usize = 0;
+        var hi: usize = g_instances.items.len;
+        while (lo < hi) {
+            enumerate_for_test_visits += 1;
+            const mid = lo + (hi - lo) / 2;
+            if (g_instances.items[mid].instance_id <= after_id) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        start = lo;
+    }
+    for (g_instances.items[start..]) |inst| {
+        enumerate_for_test_visits += 1;
+        expireInstanceAt(inst, now);
+        if (!matchFilterSpan(inst, query, filter)) continue;
+        return inst;
+    }
+    return null;
+}
+
+// Seek one instance by id: g_instances is id-ordered, so exact-id lookup
+// is a binary search. Caller holds state_mutex.
+pub fn setInstanceStartOffset(instance_id: usize, now: u64, offset: i32, is_ms: i32) void {
+    var lo: usize = 0;
+    var hi: usize = g_instances.items.len;
+    while (lo < hi) {
+        const mid = lo + (hi - lo) / 2;
+        const id = g_instances.items[mid].instance_id;
+        if (id < instance_id) {
+            lo = mid + 1;
+        } else if (id > instance_id) {
+            hi = mid;
+        } else {
+            setInstanceStartOffsetAt(g_instances.items[mid], now, offset, is_ms);
+            return;
+        }
+    }
+}
+
+pub fn countCachedSounds() usize {
+    return g_cached.count();
+}
+
+pub fn countPersists() usize {
+    return g_persists.items.len;
+}
+
+pub fn countInstances() usize {
+    return g_instances.items.len;
+}
+
+pub fn persistAt(idx: u32) ?[*:0]const u8 {
+    if (idx >= g_persists.items.len) return null;
+    return g_persists.items[idx].ptr;
+}
+
+pub fn systemCount() usize {
+    var n: usize = 0;
+    var s = g_root;
+    while (s) |sys| : (s = sys.next) n += 1;
+    return n;
+}
+
+/// Whether `sys` is already in the g_root list. Caller holds stateLock.
+fn systemListed(sys: *EventSystem) bool {
+    var s = g_root;
+    while (s) |cur| : (s = cur.next) {
+        if (cur == sys) return true;
+    }
+    return false;
+}
+
+pub fn installSystem(sys: *EventSystem) void {
+    // Naturally idempotent: a retried install of a system already in the
+    // list must not splice it ahead of itself (sys.next = sys). Such a
+    // cycle hangs every g_root walk (systemCount, resolveSystem) and
+    // double-frees the system in shutdownAllSystems.
+    if (systemListed(sys)) return;
+    sys.next = g_root;
+    g_root = sys;
+}
+
+// Append at the tail so the root stays at index 0 (MilesAddEventSystem).
+pub fn appendSystem(sys: *EventSystem) void {
+    // As installSystem: a repeat append finds the system already listed
+    // and changes nothing, instead of linking the tail to a member
+    // (a cycle) or one system twice (a double-free at shutdown).
+    if (systemListed(sys)) return;
+    if (g_root) |r| {
+        var tail = r;
+        while (tail.next) |n| tail = n;
+        tail.next = sys;
+    } else {
+        g_root = sys;
+    }
 }
 
 // Create a tracked instance for a start-sound step. soundname is taken up to the
@@ -708,38 +1020,38 @@ pub fn createInstance(queued_id: u64, soundname_full: []const u8, labels_in: []c
     const cut = std.mem.indexOfScalar(u8, soundname_full, ':') orelse soundname_full.len;
     const sound = soundname_full[0..cut];
     const dur: u32 = soundbank.containerSoundDurationMs(sound) orelse 0;
-    const name = root.global_allocator.dupeSentinel(u8, sound, 0) catch |err| {
-        root.log("MilesEvents: cannot copy sound name '{s}' ({any}); the instance is not created\n", .{ sound, err });
-        root.setLastErrorFmt("MilesEvents: cannot create instance for '{s}' ({any})", .{ sound, err });
+    const name = alloc_mod.global_allocator.dupeSentinel(u8, sound, 0) catch |err| {
+        log("MilesEvents: cannot copy sound name '{s}' ({any}); the instance is not created\n", .{ sound, err });
+        error_state.setLastErrorFmt("MilesEvents: cannot create instance for '{s}' ({any})", .{ sound, err });
         return 0;
     };
-    const labels = root.global_allocator.dupeSentinel(u8, labels_in, 0) catch |err| {
-        root.log("MilesEvents: cannot copy labels for '{s}' ({any}); the instance is not created\n", .{ sound, err });
-        root.setLastErrorFmt("MilesEvents: cannot create instance for '{s}' ({any})", .{ sound, err });
-        root.global_allocator.free(name);
+    const labels = alloc_mod.global_allocator.dupeSentinel(u8, labels_in, 0) catch |err| {
+        log("MilesEvents: cannot copy labels for '{s}' ({any}); the instance is not created\n", .{ sound, err });
+        error_state.setLastErrorFmt("MilesEvents: cannot create instance for '{s}' ({any})", .{ sound, err });
+        alloc_mod.global_allocator.free(name);
         return 0;
     };
-    const inst = root.global_allocator.create(SoundInstance) catch |err| {
-        root.log("MilesEvents: cannot allocate an instance for '{s}' ({any}); the instance is not created\n", .{ sound, err });
-        root.setLastErrorFmt("MilesEvents: cannot create instance for '{s}' ({any})", .{ sound, err });
-        root.global_allocator.free(name);
-        root.global_allocator.free(labels);
+    const inst = alloc_mod.global_allocator.create(SoundInstance) catch |err| {
+        log("MilesEvents: cannot allocate an instance for '{s}' ({any}); the instance is not created\n", .{ sound, err });
+        error_state.setLastErrorFmt("MilesEvents: cannot create instance for '{s}' ({any})", .{ sound, err });
+        alloc_mod.global_allocator.free(name);
+        alloc_mod.global_allocator.free(labels);
         return 0;
     };
     inst.* = .{
         .queued_id = queued_id,
         .instance_id = nextId(),
-        .status = STATUS_PENDING,
-        .start_ms = root.getMsCount64(),
+        .status = .pending,
+        .start_ms = clock_leaf.getMsCount64(),
         .duration_ms = dur,
         .sound_name = name,
         .labels = labels,
         .user_buffer = user_buffer,
         .user_buffer_len = ubl,
     };
-    g_instances.append(root.global_allocator, inst) catch |err| {
-        root.log("MilesEvents: cannot track instance for '{s}' ({any}); the instance is not created\n", .{ sound, err });
-        root.setLastErrorFmt("MilesEvents: cannot create instance for '{s}' ({any})", .{ sound, err });
+    g_instances.append(alloc_mod.global_allocator, inst) catch |err| {
+        log("MilesEvents: cannot track instance for '{s}' ({any}); the instance is not created\n", .{ sound, err });
+        error_state.setLastErrorFmt("MilesEvents: cannot create instance for '{s}' ({any})", .{ sound, err });
         destroyInstance(inst);
         return 0;
     };
@@ -802,7 +1114,7 @@ pub fn enqueueParse(event: ?[*]const u8, user_buffer: ?*anyopaque, ubl: i32, fla
             if (ls.str) |lp| {
                 const dropped = setLimits(lp[0..@intCast(@max(ls.len, 0))]);
                 if (dropped > 0) {
-                    root.setLastErrorFmt("set_limits step: {d} limit entries were malformed and are not enforced", .{dropped});
+                    error_state.setLastErrorFmt("set_limits step: {d} limit entries were malformed and are not enforced", .{dropped});
                 }
             }
         }
@@ -845,37 +1157,37 @@ pub fn resolveSystem(ctx: usize) ?*EventSystem {
 pub fn setVar(sys: *EventSystem, name: [*:0]const u8, is_float: bool, ival: i32, fval: f32) void {
     const value: Var = .{ .is_float = is_float, .i = ival, .f = fval };
     var probe: NameKey = undefined;
-    probe.init(std.mem.span(name));
+    probe.init(limits.boundedCString(name, limits.max_caller_string_bytes) orelse return);
     defer probe.deinit();
     if (sys.vars.getPtr(probe.key)) |slot| {
         slot.* = value;
         return;
     }
     if (sys.vars.count() >= max_vars_per_system) {
-        root.log("MilesEvents: variable table holds {d} names (the ceiling); refusing new variable '{s}'\n", .{ sys.vars.count(), name });
-        root.setLastErrorFmt("MilesEvents: variable table holds {d} names (the ceiling); variable '{s}' is not set", .{ sys.vars.count(), name });
+        log("MilesEvents: variable table holds {d} names (the ceiling); refusing new variable '{s}'\n", .{ sys.vars.count(), name });
+        error_state.setLastErrorFmt("MilesEvents: variable table holds {d} names (the ceiling); variable '{s}' is not set", .{ sys.vars.count(), name });
         return;
     }
     // A new name (the case-blind probe above missed), so the table owns a
     // copy. Past the cap it is refused like an allocation failure; updates
     // to stored variables (above) are unaffected.
     if (sys.vars.count() >= max_event_variables) {
-        root.log("MilesEvents: variable cap ({d}) reached; '{s}' is not set\n", .{ max_event_variables, name });
-        root.setLastErrorFmt("MilesEvents: variable cap ({d}) reached; '{s}' is not set", .{ max_event_variables, name });
+        log("MilesEvents: variable cap ({d}) reached; '{s}' is not set\n", .{ max_event_variables, name });
+        error_state.setLastErrorFmt("MilesEvents: variable cap ({d}) reached; '{s}' is not set", .{ max_event_variables, name });
         return;
     }
     const key = lowerDupe(probe.key) orelse return;
-    sys.vars.put(root.global_allocator, key, value) catch |err| {
-        root.log("MilesEvents: cannot store variable '{s}' ({any}); the variable is not set\n", .{ name, err });
-        root.setLastErrorFmt("MilesEvents: cannot store variable '{s}' ({any})", .{ name, err });
-        root.global_allocator.free(key);
+    sys.vars.put(alloc_mod.global_allocator, key, value) catch |err| {
+        log("MilesEvents: cannot store variable '{s}' ({any}); the variable is not set\n", .{ name, err });
+        error_state.setLastErrorFmt("MilesEvents: cannot store variable '{s}' ({any})", .{ name, err });
+        alloc_mod.global_allocator.free(key);
     };
 }
 
 pub fn getVar(ctx: usize, name: [*:0]const u8, is_float: bool, out: *anyopaque) i32 {
     const sys = resolveSystem(ctx) orelse return 0;
     var probe: NameKey = undefined;
-    probe.init(std.mem.span(name));
+    probe.init(limits.boundedCString(name, limits.max_caller_string_bytes) orelse return 0);
     defer probe.deinit();
     const vd = sys.vars.get(probe.key) orelse return 0;
     if (vd.is_float != is_float) return 0;
@@ -891,17 +1203,248 @@ pub fn getVar(ctx: usize, name: [*:0]const u8, is_float: bool, out: *anyopaque) 
 
 pub fn freeSystem(sys: *EventSystem) void {
     var it = sys.vars.keyIterator();
-    while (it.next()) |k| root.global_allocator.free(k.*);
-    sys.vars.deinit(root.global_allocator);
-    root.global_allocator.destroy(sys);
+    while (it.next()) |k| alloc_mod.global_allocator.free(k.*);
+    sys.vars.deinit(alloc_mod.global_allocator);
+    alloc_mod.global_allocator.destroy(sys);
+}
+
+/// Release every Miles event-system allocation: tracked instances, the
+/// cache/persist/limit registries, pending builder tokens, and the
+/// `g_root` system list. The body of `MilesShutdownEventSystem`, shared
+/// with `root.shutdown` so an `AIL_shutdown` of a session that brought up
+/// a Miles system (without a matching `MilesShutdownEventSystem`) frees
+/// the same state instead of leaking it per startup/shutdown cycle.
+/// Caller holds `stateLock`; a repeat call on empty state is a no-op.
+pub fn shutdownAllSystems() void {
+    for (g_instances.items) |inst| destroyInstance(inst);
+    // deinit, not clearRetainingCapacity (which leaks the backing array):
+    // it returns the array to the allocator installed here, the one that
+    // grew it even when a caller swaps allocators around this call.
+    g_instances.deinit(alloc_mod.global_allocator);
+    // deinit leaves items undefined, and every walk (enumeration, label
+    // eviction) reads it before the next append: those walks need an empty
+    // slice, not the undefined pointer `.empty` carries.
+    g_instances = .empty;
+    cacheClear();
+    persistClear();
+    limitsClear();
+    clearPendingEnqueues();
+    var s = g_root;
+    while (s) |sys| {
+        const nxt = sys.next;
+        freeSystem(sys);
+        s = nxt;
+    }
+    g_root = null;
 }
 
 // An instance matches a stop/pause/resume filter when its status bit is in the
 // filter (filter 0 = all) and its labels match the query (null/empty = all).
-pub fn matchFilter(inst: *const SoundInstance, labels: ?[*:0]const u8, filter: u64) bool {
-    const status_ok = filter == 0 or (@as(u64, @intCast(inst.status)) & filter) != 0;
-    return status_ok and labelMatch(inst.labels, labels);
+// Callers that filter a list of instances against one query span it once here
+// instead of re-scanning the query to its NUL for every instance.
+pub fn matchFilterSpan(inst: *const SoundInstance, query: []const u8, filter: u64) bool {
+    const status_ok = filter == 0 or (@as(u64, @intCast(@backingInt(inst.status))) & filter) != 0;
+    return status_ok and labelMatchSpan(inst.labels, query);
 }
+// --- Event command queue (audition/remote-control build API) ---
+// Builders accumulate per-token state (system context, user buffer) and
+// apply variable settings immediately; enqueueEventEndNamed resolves the
+// event name through the bank container and enqueues it, returning the
+// queued id (MilesEnqueueEventByName's). A token with no system context
+// enqueues against the root system. Unmatched builder calls (null token
+// pointer or unknown token) return 0 and change nothing. The AIL_*
+// wrappers in api/v9.zig delegate here (the miles_events pattern:
+// api holds the ABI, this module the behavior), so api/miles.zig reaches
+// the clear through openmiles.miles_events instead of a sibling import.
+const PendingEnqueue = struct {
+    system: usize = 0,
+    user_buffer: ?*anyopaque = null,
+    user_buffer_len: i32 = 0,
+};
+var g_enqueue_token: std.atomic.Value(i32) = .init(1);
+var g_pending_mutex: std.Io.Mutex = .init;
+var g_pending_enqueue: std.AutoHashMapUnmanaged(i32, PendingEnqueue) = .empty;
+
+/// Most builder tokens awaiting their end/cancel at once. A token leaves
+/// only via end_named/cancel, so a start-without-end loop (or a dropped
+/// token) would grow this map one entry per call forever. Past the
+/// ceiling the token is returned untracked (like a failed put): its
+/// builders no-op and its end enqueues against the root system, with no
+/// entry retained. `pub` so tests can prove the ceiling.
+pub const max_pending_enqueues: usize = 256;
+
+/// Builder tokens whose end/cancel already claimed them. Ending the same
+/// token twice (a retry, a double finish) must enqueue the event once:
+/// the first end removes the pending entry, so without this ledger a
+/// repeat fell through to the untracked root enqueue and fired the event
+/// a second time. Bounded like the pending map: past the cap the oldest
+/// ended token is forgotten, so only a repeat arriving after 1024 other
+/// ends can enqueue again.
+const max_ended_enqueues: usize = 1024;
+var g_ended_enqueue_tokens: std.ArrayListUnmanaged(i32) = .empty;
+
+/// Whether `token` was already ended or cancelled. Caller holds
+/// g_pending_mutex.
+fn endedBefore(token: i32) bool {
+    return std.mem.indexOfScalar(i32, g_ended_enqueue_tokens.items, token) != null;
+}
+
+/// Record `token` as ended. Caller holds g_pending_mutex, and must have
+/// checked endedBefore first (the claim is one lock section).
+fn markEnded(token: i32) void {
+    if (g_ended_enqueue_tokens.items.len >= max_ended_enqueues) {
+        // At the cap the head drops: one overlapping memmove of the rest,
+        // the same compaction createInstance uses, not orderedRemove(0)'s
+        // checked element-wise shift.
+        const keep = g_ended_enqueue_tokens.items.len - 1;
+        @memmove(g_ended_enqueue_tokens.items[0..keep], g_ended_enqueue_tokens.items[1..][0..keep]);
+        g_ended_enqueue_tokens.shrinkRetainingCapacity(keep);
+    }
+    g_ended_enqueue_tokens.append(alloc_mod.global_allocator, token) catch |err| {
+        // Losing the ledger entry only reopens the duplicate this guards
+        // against; the enqueue itself still proceeds.
+        log("enqueueEventEndNamed: cannot record ended token {d} ({any}); a repeat end may enqueue again\n", .{ token, err });
+    };
+}
+
+/// Forget an ended mark whose enqueue never resolved an event, so a retry
+/// of the same end can still succeed once the bank is loaded. Caller holds
+/// g_pending_mutex.
+fn unmarkEnded(token: i32) void {
+    if (std.mem.indexOfScalar(i32, g_ended_enqueue_tokens.items, token)) |idx| {
+        // swapRemove, not orderedRemove: the ledger is membership-only
+        // (endedBefore scans it), so order carries no meaning and the
+        // O(n) tail shift per unmark is pure cost.
+        _ = g_ended_enqueue_tokens.swapRemove(idx);
+    }
+}
+
+/// Drop every pending builder token and release the map's backing store.
+/// Tests drain leftovers between cases (they run in one process, and a
+/// cancelled token's entry is the only removal path), and shutdown uses
+/// it so an abandoned builder cannot carry entries into the next session.
+pub fn clearPendingEnqueues() void {
+    g_pending_mutex.lockUncancelable(io);
+    defer g_pending_mutex.unlock(io);
+    g_pending_enqueue.deinit(alloc_mod.global_allocator);
+    g_pending_enqueue = .empty;
+    g_ended_enqueue_tokens.deinit(alloc_mod.global_allocator);
+    g_ended_enqueue_tokens = .empty;
+}
+
+fn pendingFor(token: i32) ?*PendingEnqueue {
+    return g_pending_enqueue.getPtr(token);
+}
+fn tokenValue(token: ?*i32) i32 {
+    return if (token) |t| t.* else 0;
+}
+pub fn enqueueEventStart() i32 {
+    // fetchAdd: builders on two threads must each get a distinct token;
+    // a plain += is a lost-update race that hands out duplicates.
+    const token = g_enqueue_token.fetchAdd(1, .acq_rel) + 1;
+    g_pending_mutex.lockUncancelable(io);
+    defer g_pending_mutex.unlock(io);
+    if (g_pending_enqueue.count() >= max_pending_enqueues) {
+        log("enqueueEventStart: {d} builder tokens are already pending (the ceiling); token {d} is returned untracked and its builders use the root system\n", .{ max_pending_enqueues, token });
+        error_state.setLastErrorFmt("enqueueEventStart: too many pending builder tokens ({d} live)", .{max_pending_enqueues});
+        return token;
+    }
+    g_pending_enqueue.put(alloc_mod.global_allocator, token, .{}) catch |err| {
+        log("enqueueEventStart: cannot record token {d} ({any}); the event will use the root system\n", .{ token, err });
+        error_state.setLastErrorFmt("enqueueEventStart: cannot record token {d} ({any})", .{ token, err });
+    };
+    return token;
+}
+pub fn enqueueEventCancel(token: i32) void {
+    g_pending_mutex.lockUncancelable(io);
+    defer g_pending_mutex.unlock(io);
+    // A cancelled builder is ended for good: a later end of the same token
+    // enqueues nothing, instead of falling through to the root enqueue.
+    if (g_pending_enqueue.remove(token)) markEnded(token);
+}
+pub fn enqueueEventContext(token: ?*i32, system: ?*anyopaque) i32 {
+    const tok = tokenValue(token);
+    g_pending_mutex.lockUncancelable(io);
+    defer g_pending_mutex.unlock(io);
+    if (pendingFor(tok)) |p| p.system = @intFromPtr(system);
+    return tok;
+}
+pub fn enqueueEventEndNamed(token: i32, name: ?*anyopaque) u64 {
+    // A null name ends the builder too: leaving the token pending would
+    // retain one map entry per abandoned end forever.
+    const nm = name orelse {
+        enqueueEventCancel(token);
+        return 0;
+    };
+    const event_name = limits.boundedCString(@ptrCast(nm), limits.max_caller_string_bytes) orelse {
+        enqueueEventCancel(token);
+        return 0;
+    };
+    // Claim the token under the lock, once: a repeat end (retry, double
+    // finish, or a racing second thread) finds the ended mark and returns
+    // 0 instead of enqueueing the event again against the root system.
+    // Untracked tokens (past the pending ceiling, or never started) claim
+    // the same way, so their first end still enqueues against the root.
+    g_pending_mutex.lockUncancelable(io);
+    if (endedBefore(token)) {
+        g_pending_mutex.unlock(io);
+        return 0;
+    }
+    var pending: PendingEnqueue = .{};
+    if (pendingFor(token)) |p| {
+        pending = p.*;
+        _ = g_pending_enqueue.remove(token);
+    }
+    markEnded(token);
+    g_pending_mutex.unlock(io);
+    // Apply any per-event context the same way MilesEnqueueEventContext
+    // accepts it: the root system when the context does not resolve.
+    const found = soundbank.containerFindEventOwned(event_name) orelse {
+        // No event resolved, so nothing was enqueued: release the claim
+        // so a retry of this end can succeed once its bank is loaded.
+        g_pending_mutex.lockUncancelable(io);
+        unmarkEnded(token);
+        g_pending_mutex.unlock(io);
+        return 0;
+    };
+    defer found.bank.deinit();
+    _ = pending.system;
+    return enqueueParse(found.data, pending.user_buffer, pending.user_buffer_len, 0);
+}
+pub fn enqueueEventVariablef(token: ?*i32, name: ?*anyopaque, value: f32) i32 {
+    const tok = tokenValue(token);
+    const nm = name orelse return tok;
+    g_pending_mutex.lockUncancelable(io);
+    var system: usize = 0;
+    var known = false;
+    if (pendingFor(tok)) |p| {
+        system = p.system;
+        known = true;
+    }
+    g_pending_mutex.unlock(io);
+    if (!known) return tok;
+    stateLock();
+    defer stateUnlock();
+    const sys = resolveSystem(system) orelse return tok;
+    setVar(sys, @ptrCast(@alignCast(nm)), true, 0, value);
+    return tok;
+}
+pub fn enqueueEventBuffer(token: ?*i32, user_buffer: ?*anyopaque, user_buffer_len: i32, _: i32) i32 {
+    const tok = tokenValue(token);
+    g_pending_mutex.lockUncancelable(io);
+    defer g_pending_mutex.unlock(io);
+    if (pendingFor(tok)) |p| {
+        p.user_buffer = user_buffer;
+        p.user_buffer_len = user_buffer_len;
+    }
+    return tok;
+}
+pub fn eventSystemCommandQueueRemaining() u32 {
+    g_pending_mutex.lockUncancelable(io);
+    defer g_pending_mutex.unlock(io);
+    return @intCast(g_pending_enqueue.count());
+}
+
 const testing = std.testing;
 
 test "event name registries stay bounded past their caps" {
@@ -939,7 +1482,7 @@ test "event name registries stay bounded past their caps" {
 }
 
 test "event variables stay bounded past their cap" {
-    const sys = try root.global_allocator.create(EventSystem);
+    const sys = try alloc_mod.global_allocator.create(EventSystem);
     sys.* = .{};
     defer freeSystem(sys);
     var buf: [25:0]u8 = @splat(0);
@@ -959,9 +1502,9 @@ test "event variables stay bounded past their cap" {
 }
 
 test "setVar refuses new names past max_vars_per_system but updates stored ones" {
-    const saved = root.global_allocator;
-    root.global_allocator = testing.allocator;
-    defer root.global_allocator = saved;
+    const saved = alloc_mod.global_allocator;
+    alloc_mod.global_allocator = testing.allocator;
+    defer alloc_mod.global_allocator = saved;
     const sys = try testing.allocator.create(EventSystem);
     sys.* = .{};
     defer freeSystem(sys);
@@ -1005,6 +1548,14 @@ test "glob: a retry after '*' restarts on a character boundary" {
     try testing.expect(!globMatch("*?\xA9*", "a\u{00e9}b"));
 }
 
+test "glob: literals fold case and normalization like name keys" {
+    try testing.expect(globMatch("CAF\u{c9}", "caf\u{e9}"));
+    try testing.expect(globMatch("caf\u{e9}", "cafe\u{301}"));
+    try testing.expect(globMatch("\u{212a}ick", "kick"));
+    try testing.expect(!globMatch("caf\u{e9}", "cafe"));
+    try testing.expect(globMatch("*\u{c9}", "xcaf\u{e9}"));
+}
+
 test "glob: trailing stars charge the perf counter" {
     // A pattern of only stars over empty text never enters the main loop,
     // so the tail skip is the whole match: it must charge one step per
@@ -1034,4 +1585,54 @@ test "glob: '?' consumes one character, '*' any run" {
     // ASCII behavior is unchanged: every retry position is already a boundary.
     try testing.expect(globMatch("*bcd", "abcd"));
     try testing.expect(!globMatch("*bce", "abcd"));
+}
+
+test "setInstanceStartOffsetAt rounds a samples offset to nearest ms" {
+    var inst: SoundInstance = .{
+        .queued_id = 0,
+        .instance_id = 0,
+        .status = .playing,
+        .start_ms = 0,
+        .duration_ms = 0,
+        .sound_name = @constCast(@as([:0]const u8, "")),
+        .labels = @constCast(@as([:0]const u8, "")),
+        .user_buffer = null,
+        .user_buffer_len = 0,
+    };
+    // 22073 samples at 44.1 kHz is 500.5 ms -> 501 (truncation gave 500).
+    setInstanceStartOffsetAt(&inst, 10000, 22073, 0);
+    try testing.expectEqual(@as(u64, 10000 - 501), inst.start_ms);
+    // 22072 samples is 500.49 ms -> 500.
+    setInstanceStartOffsetAt(&inst, 10000, 22072, 0);
+    try testing.expectEqual(@as(u64, 10000 - 500), inst.start_ms);
+    // Negative offsets clamp to the start, as before.
+    setInstanceStartOffsetAt(&inst, 10000, -22073, 0);
+    try testing.expectEqual(@as(u64, 10000), inst.start_ms);
+}
+
+test "installSystem and appendSystem are idempotent" {
+    const saved = g_root;
+    defer g_root = saved;
+    g_root = null;
+    const a = try alloc_mod.global_allocator.create(EventSystem);
+    defer alloc_mod.global_allocator.destroy(a);
+    a.* = .{};
+    const b = try alloc_mod.global_allocator.create(EventSystem);
+    defer alloc_mod.global_allocator.destroy(b);
+    b.* = .{};
+    defer a.next = null;
+    defer b.next = null;
+    installSystem(a);
+    installSystem(a);
+    try testing.expectEqual(@as(usize, 1), systemCount());
+    appendSystem(b);
+    appendSystem(a);
+    appendSystem(b);
+    installSystem(b);
+    try testing.expectEqual(@as(usize, 2), systemCount());
+    try testing.expectEqual(a, resolveSystem(0).?);
+    try testing.expectEqual(b, resolveSystem(@intFromPtr(b)).?);
+    try testing.expectEqual(a, g_root.?);
+    try testing.expectEqual(b, a.next.?);
+    try testing.expectEqual(@as(?*EventSystem, null), b.next);
 }

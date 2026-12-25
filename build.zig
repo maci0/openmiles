@@ -287,9 +287,11 @@ fn countTestNames(src: []const u8, filter: []const u8, count: *usize, want_match
     }
 }
 
-/// Whether `needle` occurs in `raw` once simple `\<char>` escapes fold to
-/// `<char>`, as scripts/gate_common.py's zig_unescape folds them for the
-/// runner's printed names. A trailing lone backslash folds to itself.
+/// Whether `needle` occurs in `raw` once Zig string escapes fold as
+/// scripts/gate_common.py's zig_unescape folds them for the runner's
+/// printed names (`\n` is a newline, `\xHH`/`\u{...}` decode; an unknown
+/// escape keeps the escaped character). A trailing lone backslash folds
+/// to itself.
 fn containsUnescaped(raw: []const u8, needle: []const u8) bool {
     if (needle.len == 0) return true;
     var buf: [4096]u8 = undefined;
@@ -303,15 +305,105 @@ fn foldEscapes(raw: []const u8, buf: []u8) ?[]const u8 {
     var i: usize = 0;
     while (i < raw.len) {
         if (raw[i] == '\\' and i + 1 < raw.len) {
-            buf[n] = raw[i + 1];
-            i += 2;
+            const esc = raw[i + 1];
+            switch (esc) {
+                'n' => {
+                    if (n >= buf.len) return null;
+                    buf[n] = '\n';
+                    n += 1;
+                    i += 2;
+                },
+                'r' => {
+                    if (n >= buf.len) return null;
+                    buf[n] = '\r';
+                    n += 1;
+                    i += 2;
+                },
+                't' => {
+                    if (n >= buf.len) return null;
+                    buf[n] = '\t';
+                    n += 1;
+                    i += 2;
+                },
+                'x' => {
+                    const hex = if (i + 3 < raw.len) hexByte(raw[i + 2 .. i + 4]) else null;
+                    if (hex) |b| {
+                        if (n >= buf.len) return null;
+                        buf[n] = b;
+                        n += 1;
+                        i += 4;
+                    } else {
+                        if (n >= buf.len) return null;
+                        buf[n] = esc;
+                        n += 1;
+                        i += 2;
+                    }
+                },
+                'u' => {
+                    const decoded = if (i + 2 < raw.len and raw[i + 2] == '{') decodeUnicodeEscape(raw[i + 3 ..]) else null;
+                    if (decoded) |d| {
+                        if (n + d.len > buf.len) return null;
+                        @memcpy(buf[n..][0..d.len], d.bytes[0..d.len]);
+                        n += d.len;
+                        i += 3 + d.consumed;
+                    } else {
+                        if (n >= buf.len) return null;
+                        buf[n] = esc;
+                        n += 1;
+                        i += 2;
+                    }
+                },
+                else => {
+                    if (n >= buf.len) return null;
+                    buf[n] = esc;
+                    n += 1;
+                    i += 2;
+                },
+            }
         } else {
+            if (n >= buf.len) return null;
             buf[n] = raw[i];
+            n += 1;
             i += 1;
         }
-        n += 1;
     }
     return buf[0..n];
+}
+
+fn hexDigit(c: u8) ?u8 {
+    return switch (c) {
+        '0'...'9' => c - '0',
+        'a'...'f' => c - 'a' + 10,
+        'A'...'F' => c - 'A' + 10,
+        else => null,
+    };
+}
+
+fn hexByte(two: []const u8) ?u8 {
+    const hi = hexDigit(two[0]) orelse return null;
+    const lo = hexDigit(two[1]) orelse return null;
+    return (hi << 4) | lo;
+}
+
+const UnicodeEscape = struct { bytes: [4]u8, len: usize, consumed: usize };
+
+/// Decode the inside of a `\u{...}` escape (text after `{`): hex digits to
+/// the closing `}`. Null when malformed, out of range, or a surrogate,
+/// matching zig_unescape's keep-as-is fallback.
+fn decodeUnicodeEscape(rest: []const u8) ?UnicodeEscape {
+    var cp: u32 = 0;
+    var digits: usize = 0;
+    while (digits < rest.len and rest[digits] != '}') : (digits += 1) {
+        const d = hexDigit(rest[digits]) orelse return null;
+        cp = (cp << 4) | d;
+        if (cp > 0x10FFFF) return null;
+    }
+    if (digits == 0 or digits >= rest.len) return null;
+    if (cp >= 0xD800 and cp <= 0xDFFF) return null;
+    var out: UnicodeEscape = .{ .bytes = undefined, .len = 0, .consumed = digits + 1 };
+    const cp21: u21 = @intCast(cp);
+    out.len = std.unicode.utf8Encode(cp21, &out.bytes) catch return null;
+    return out;
 }
 
 const OpenmilesModule = struct {
@@ -366,7 +458,7 @@ const c_flags_harness = c_flags ++ [_][]const u8{
     "-Wimplicit-int-conversion", "-Wint-in-bool-context",                "-Wmissing-format-attribute",
     "-Wshorten-64-to-32",        "-Wtautological-unsigned-zero-compare", "-Wuninitialized",
     "-Wcomma",                   "-Wundef",                              "-Wbad-function-cast",
-    "-Wcast-function-type",      "-Wswitch-enum",
+    "-Wcast-function-type",      "-Wswitch-enum",                        "-Wsign-conversion",
 };
 const c_flags_harness_fortify = c_flags_harness ++ [_][]const u8{"-D_FORTIFY_SOURCE=2"};
 const c_flags_tsf = c_flags ++ [_][]const u8{"-Wno-null-pointer-subtraction"};
@@ -430,7 +522,9 @@ fn addOpenmilesModule(
     // Same unused-surface defines as c_impl.c, the only TU compiling the
     // miniaudio implementation; without them this declaration view keeps
     // ma_encoder/ma_waveform/ma_resource_manager symbols it no longer provides.
-    for ([_][]const u8{ "MA_NO_ENCODING", "MA_NO_GENERATION", "MA_NO_RESOURCE_MANAGER" }) |def| tma.defineCMacro(def, "");
+    // MA_NO_AVX2 mirrors c_impl.c too: without it the view declares the
+    // AVX2 forms and probe the implementation TU no longer provides.
+    for ([_][]const u8{ "MA_NO_ENCODING", "MA_NO_GENERATION", "MA_NO_RESOURCE_MANAGER", "MA_NO_AVX2" }) |def| tma.defineCMacro(def, "");
     tma.addIncludePath(b.path("deps"));
     const ma = tma.createModule();
 
@@ -493,10 +587,13 @@ pub fn build(b: *std.Build) void {
     // -Dtarget/-Dcpu/-Dofmt/-Ddynamic-linker is present.
     const target = b.standardTargetOptions(.{ .default_target = .{ .cpu_model = .baseline } });
     // Native macOS is untested and needs the macOS SDK for CoreAudio
-    // (`CoreAudio/CoreAudio.h` via miniaudio): refuse a macOS target by
-    // name here, on any host, rather than failing deep in vendored headers.
-    if (target.result.os.tag == .macos) {
-        std.debug.print("error: native macOS builds are untested and need the macOS SDK (CoreAudio/miniaudio); build for x86-windows or Linux, or run under Wine on macOS (see README.md)\n", .{});
+    // (`CoreAudio/CoreAudio.h` via miniaudio): refuse every Darwin target
+    // by name here, on any host, rather than failing deep in vendored
+    // headers. The sibling Darwin OSes (ios, tvos, watchos, visionos)
+    // take the same CoreAudio path, so the macos-only check let them
+    // through to a misleading off-target header error.
+    if (target.result.os.tag.isDarwin()) {
+        std.debug.print("error: native Darwin builds are untested and need the macOS SDK (CoreAudio/miniaudio); build for x86-windows or Linux, or run under Wine on macOS (see README.md)\n", .{});
         std.process.exit(1);
     }
     const optimize = b.standardOptimizeOption(.{});
@@ -510,9 +607,84 @@ pub fn build(b: *std.Build) void {
     // under a cache or stdlib nobody verified; the compiler already read
     // ZIG_LIB_DIR to load this script, so refusal is defense in depth for
     // the objects this build links, not a sandbox.
-    for ([_][]const u8{ "ZIG_GLOBAL_CACHE_DIR", "ZIG_LOCAL_CACHE_DIR", "ZIG_LOCAL_PKG_DIR", "ZIG_LIB_DIR", "ZIG_LIBC" }) |name| {
+    for ([_][]const u8{
+        "ZIG_GLOBAL_CACHE_DIR",         "ZIG_LOCAL_CACHE_DIR", "ZIG_LOCAL_PKG_DIR",              "ZIG_LIB_DIR",                    "ZIG_LIBC",
+        // C-steering: CPATH injects a directory ahead of the target headers
+        // in the bundled clang (verified: an ambient stdio.h hijacks the
+        // compile), and the *_INCLUDE_PATH/LIBRARY_PATH/Nix family names
+        // the same surface for the host cc/libc the test target resolves.
+        // CFLAGS is currently ignored by zig cc, but refused here so a Zig
+        // bump that starts honoring it cannot silently change the build.
+        // The list matches gate_common.deterministic_env and the Makefile.
+        "CFLAGS",                       "CPPFLAGS",            "LDFLAGS",                        "CC",                             "CXX",
+        "CPATH",                        "C_INCLUDE_PATH",      "CPLUS_INCLUDE_PATH",             "OBJC_INCLUDE_PATH",              "LIBRARY_PATH",
+        "NIX_CFLAGS_COMPILE",           "NIX_CFLAGS_LINK",     "NIX_LDFLAGS",                    "SOURCE_DATE_EPOCH_LOCAL",
+        // pkg-config steering: the first name below names the executable
+        // Zig runs for a `linkSystemLibrary` lookup
+        // (`std.zig.PkgConfig.exe`), and the PATH/LIBDIR family steers
+        // which .pc files it reads, so an ambient host pkg-config could
+        // substitute includes/libs while `zig version` still reports the
+        // pin. No module here calls linkSystemLibrary today (verified:
+        // only link_libc), but it is the same ambient-steering surface as
+        // CPATH above, so a bump that adds one cannot silently change
+        // the build.
+               "PKG_CONFIG",
+        "PKG_CONFIG_PATH",              "PKG_CONFIG_LIBDIR",   "PKG_CONFIG_SYSTEM_LIBRARY_PATH", "PKG_CONFIG_SYSTEM_INCLUDE_PATH", "PKG_CONFIG_ALLOW_SYSTEM_CFLAGS",
+        "PKG_CONFIG_ALLOW_SYSTEM_LIBS",
+        // Python steering: PYTHONPATH/PYTHONHOME redirect the gate
+        // interpreter's module and prefix search (PYTHONHOME=/tmp/evil
+        // breaks the pinned interpreter outright), while `zig version`
+        // still reports the pin, so a gate run under `make` must not
+        // silently import a different stdlib than a direct run.
+        "PYTHONPATH",          "PYTHONHOME",                     "PYTHONSTARTUP",                  "PYTHONEXECUTABLE",
+        // Path/date remapping: BUILD_PATH_PREFIX_MAP rewrites paths clang
+        // records in debug info and __FILE__, and ZERO_AR_DATE zeroes ar
+        // member timestamps. Parts of the bundled clang/LLD surface honor
+        // them, so an ambient value must not silently change a build the
+        // pins verified; verified inert on zig 0.17.1 (both leave the
+        // shipped images byte-identical), refused as CFLAGS above is.
+        "BUILD_PATH_PREFIX_MAP",        "ZERO_AR_DATE",
+        // Ambient tar steering: GNU tar parses TAR_OPTIONS before the
+        // command line (e.g. --absolute-names) and its gzip/xz children
+        // read GZIP/XZ_DEFAULTS/XZ_OPT, so a raw `zig build` must not
+        // inherit them for any extraction it stages; the Makefile
+        // unexports and gate_common drops the same set. Refused here
+        // (not dropped) as every name above: naming it fails the build
+        // instead of silently changing it.
+               "TAR_OPTIONS",                    "GZIP",                           "XZ_DEFAULTS",
+        "XZ_OPT",
+        // Analyzer steering: SHELLCHECK_OPTS reaches every shellcheck the
+        // gates run (the Makefile unexports it and gate_common drops it,
+        // and both invocations pass --norc for the rc-file half), so an
+        // ambient value must not silently loosen a verdict a raw
+        // `zig build` path would then disagree with.
+                              "SHELLCHECK_OPTS",
+        // Zip steering: Info-ZIP reads ZIPOPT (flags; e.g. -0 changes
+        // compression, verified) and ZIP (the archive path) on every
+        // run, so a raw `zig build` must not inherit them for any
+        // packaging it stages; the Makefile unexports and gate_common
+        // drops the same set.
+            "ZIPOPT",                         "ZIP",
+    }) |name| {
         if (b.graph.environ_map.get(name) != null) {
-            std.debug.print("error: {s} is set in the environment; unset it so the pinned toolchain builds without redirected caches or a substituted stdlib/libc (the Makefile and gates drop it for the same reason)\n", .{name});
+            std.debug.print("error: {s} is set in the environment; unset it so the pinned toolchain builds without redirected caches, a substituted stdlib/libc, or ambient C-steering (the Makefile and gates drop the same set for the same reason)\n", .{name});
+            std.process.exit(1);
+        }
+    }
+    // Refuse a set-but-invalid SOURCE_DATE_EPOCH on this raw path, as the
+    // Makefile, gate_common and both shell rebuild paths do: the bundled
+    // clang honours a valid epoch for C __DATE__/__TIME__, and an invalid
+    // one is silently ignored (verified: empty and non-integer values
+    // build green), so a misconfigured stamp would fall back to the host
+    // clock with no refusal naming it. A valid epoch stays untouched for
+    // clang; unset stays unset (zig stamps no host time today).
+    if (b.graph.environ_map.get("SOURCE_DATE_EPOCH")) |epoch| {
+        var valid = epoch.len > 0;
+        for (epoch) |ch| {
+            if (!std.ascii.isDigit(ch)) valid = false;
+        }
+        if (!valid) {
+            std.debug.print("error: SOURCE_DATE_EPOCH='{s}' is not a non-negative integer; set it to seconds since the Unix epoch, e.g. SOURCE_DATE_EPOCH=1750000000, or unset it to use the HEAD commit time (the Makefile refuses the same values)\n", .{epoch});
             std.process.exit(1);
         }
     }
@@ -543,6 +715,32 @@ pub fn build(b: *std.Build) void {
     const sanitize = b.option(bool, "sanitize", "Instrument the C sources with the undefined-behaviour sanitizer (forces Debug)") orelse false;
     const sanitize_c: ?std.zig.SanitizeC = if (sanitize) .full else null;
     const build_optimize: std.lang.Optimize = if (sanitize) .debug else optimize;
+    // Sanitizer steering must not soften the verdict: an ambient
+    // UBSAN_OPTIONS/ASAN_OPTIONS (e.g. halt_on_error=0, detect_leaks=0)
+    // could let findings print and the run still pass. Refused here (not
+    // dropped) when -Dsanitize instruments C, as every name in the loop
+    // above is refused: naming it fails the build instead of silently
+    // changing it. The Makefile exports exactly the halt_on_error=1 pins
+    // below for the same reason; that exact spelling is let through (so
+    // `make sanitize` agrees with a raw `zig build`), any other value is
+    // refused. The pins put the same values into this process's children
+    // when sanitizing (a non-sanitize build carries no instrumented
+    // binary). gate_common drops nothing here: gate subprocesses compile
+    // throwaway objects they never run, so the pair is inert there.
+    if (sanitize) {
+        for ([_][2][]const u8{ .{ "UBSAN_OPTIONS", "halt_on_error=1:print_stacktrace=1" }, .{ "ASAN_OPTIONS", "halt_on_error=1:detect_leaks=1" } }) |kv| {
+            if (b.graph.environ_map.get(kv[0])) |have| {
+                if (!std.mem.eql(u8, have, kv[1])) {
+                    std.debug.print("error: {s} is set in the environment; unset it so the sanitizer build cannot be steered to continue past a finding (the Makefile pins halt_on_error=1 for the same reason)\n", .{kv[0]});
+                    std.process.exit(1);
+                }
+            }
+            b.graph.environ_map.put(kv[0], kv[1]) catch |err| {
+                std.debug.print("error: cannot pin {s} for build subprocesses: {t}\n", .{ kv[0], err });
+                std.process.exit(1);
+            };
+        }
+    }
     // -Doptimize and -Dsanitize contradict each other: refuse, as an invalid
     // -Dmss-version or -Dtest-filter is refused, rather than silently
     // downgrading a ReleaseFast request to Debug and reporting success.
@@ -691,7 +889,7 @@ pub fn build(b: *std.Build) void {
     });
     translate_ma.addIncludePath(b.path("deps"));
     // Same unused-surface defines as c_impl.c (see addOpenmilesModule).
-    for ([_][]const u8{ "MA_NO_ENCODING", "MA_NO_GENERATION", "MA_NO_RESOURCE_MANAGER" }) |def| translate_ma.defineCMacro(def, "");
+    for ([_][]const u8{ "MA_NO_ENCODING", "MA_NO_GENERATION", "MA_NO_RESOURCE_MANAGER", "MA_NO_AVX2" }) |def| translate_ma.defineCMacro(def, "");
     const ma_mod = translate_ma.createModule();
 
     const translate_tsf = b.addTranslateC(.{
@@ -782,6 +980,17 @@ pub fn build(b: *std.Build) void {
     // GNU_RELRO despite default true; ReleaseFast has GNU_RELRO + BIND_NOW and
     // RW GNU_STACK (no noexecstack field exists; re-check on Zig bumps).
     lib.link_z_relro = true;
+    // Full RELRO also needs BIND_NOW (-z now): link_z_lazy=false is the
+    // stated form of that half (Zig default false; stating it keeps a bump
+    // that flipped the default from shipping partial RELRO, as above).
+    lib.link_z_lazy = false;
+    // PE ASLR likewise stated, not left to LLD: linker_dynamicbase defaults
+    // true in Zig 0.17.1 (the other PE bit, NX_COMPAT, has no Compile field
+    // and stays asserted in release.yml).
+    lib.linker_dynamicbase = true;
+    // TEXTREL likewise refused by state, not only by the install gate:
+    // link_z_notext=false (Zig default) keeps text read-only.
+    lib.link_z_notext = false;
     // (No lib.pie: Zig 0.17.1 refuses -fPIE on a dynamic library outright:
     // "dynamic libraries cannot be position independent executables". The
     // DYN type plus module pic=true on c_impl carries the guarantee.)
@@ -827,6 +1036,9 @@ pub fn build(b: *std.Build) void {
     // still apply.
     mod_tests.pie = true;
     mod_tests.link_z_relro = true;
+    mod_tests.link_z_lazy = false;
+    mod_tests.link_z_notext = false;
+    mod_tests.linker_dynamicbase = true;
     mod_tests.root_module.addIncludePath(b.path("deps"));
     mod_tests.root_module.addIncludePath(b.path("src"));
     mod_tests.root_module.addObject(tb.c_impl);
@@ -835,7 +1047,7 @@ pub fn build(b: *std.Build) void {
     const test_step = b.step("test", "Run tests");
     if (test_arch_blocked) {
         test_step.dependOn(&b.addFail(
-            b.fmt("error: zig build test is not supported on a {s} target: Zig maps callconv(.winapi) by architecture and only x86/x86_64 map to a convention the test binaries compile with (aarch64_win is unimplemented in stage2, thumb fails its pointer casts, and other arches hit unreachable in std.lang), so the test binaries cannot compile. A plain `zig build` of the library on {s} succeeds; run the tests on an x86 host (see the aarch64 note in README.md).", .{ test_arch_name, test_arch_name }),
+            b.fmt("error: zig build test is not supported for the {s} target: Zig maps callconv(.winapi) by architecture and only x86/x86_64 map to a convention the test binaries compile with (aarch64_win is unimplemented in stage2, thumb fails its pointer casts, and other arches hit unreachable in std.lang), so the test binaries cannot compile. A plain `zig build` of the library on {s} succeeds; run the tests on an x86 host (see the aarch64 note in README.md).", .{ test_arch_name, test_arch_name }),
         ).step);
     } else if (test_filter == null or rootMatchesFilter(b, "test_root.zig", test_filter.?)) {
         // A filtered run compiles and runs only the root(s) whose declared
@@ -872,6 +1084,9 @@ pub fn build(b: *std.Build) void {
     });
     engine_tests.pie = true;
     engine_tests.link_z_relro = true;
+    engine_tests.link_z_lazy = false;
+    engine_tests.link_z_notext = false;
+    engine_tests.linker_dynamicbase = true;
     engine_tests.root_module.addIncludePath(b.path("deps"));
     engine_tests.root_module.addIncludePath(b.path("src"));
     engine_tests.root_module.addObject(tb.c_impl);
@@ -890,7 +1105,7 @@ pub fn build(b: *std.Build) void {
     const test_main_step = b.step("test-main", "Run the src/test_root.zig test binary only (FILTER picks this one)");
     if (test_arch_blocked) {
         test_main_step.dependOn(&b.addFail(
-            b.fmt("error: zig build test-main is not supported on a {s} target: the test binaries cannot compile there (see the test step above); run the tests on an x86 host", .{test_arch_name}),
+            b.fmt("error: zig build test-main is not supported for the {s} target: the test binaries cannot compile there (see the test step above); run the tests on an x86 host", .{test_arch_name}),
         ).step);
     } else {
         test_main_step.dependOn(&run_mod_tests.step);
@@ -898,7 +1113,7 @@ pub fn build(b: *std.Build) void {
     const test_engine_step = b.step("test-engine", "Run the src/engine_test_root.zig test binary only (FILTER picks this one)");
     if (test_arch_blocked) {
         test_engine_step.dependOn(&b.addFail(
-            b.fmt("error: zig build test-engine is not supported on a {s} target: the test binaries cannot compile there (see the test step above); run the tests on an x86 host", .{test_arch_name}),
+            b.fmt("error: zig build test-engine is not supported for the {s} target: the test binaries cannot compile there (see the test step above); run the tests on an x86 host", .{test_arch_name}),
         ).step);
     } else {
         test_engine_step.dependOn(&run_engine_tests.step);
@@ -932,6 +1147,9 @@ pub fn build(b: *std.Build) void {
     });
     mod_tests_baseline.pie = true;
     mod_tests_baseline.link_z_relro = true;
+    mod_tests_baseline.link_z_lazy = false;
+    mod_tests_baseline.link_z_notext = false;
+    mod_tests_baseline.linker_dynamicbase = true;
     mod_tests_baseline.root_module.addIncludePath(b.path("deps"));
     mod_tests_baseline.root_module.addIncludePath(b.path("src"));
     mod_tests_baseline.root_module.addObject(tb_baseline.c_impl);
@@ -953,6 +1171,9 @@ pub fn build(b: *std.Build) void {
     });
     engine_tests_baseline.pie = true;
     engine_tests_baseline.link_z_relro = true;
+    engine_tests_baseline.link_z_lazy = false;
+    engine_tests_baseline.link_z_notext = false;
+    engine_tests_baseline.linker_dynamicbase = true;
     engine_tests_baseline.root_module.addIncludePath(b.path("deps"));
     engine_tests_baseline.root_module.addIncludePath(b.path("src"));
     engine_tests_baseline.root_module.addObject(tb_baseline.c_impl);
@@ -961,7 +1182,7 @@ pub fn build(b: *std.Build) void {
     const run_engine_tests_baseline = b.addRunArtifact(engine_tests_baseline);
     if (test_arch_blocked) {
         test_baseline_step.dependOn(&b.addFail(
-            b.fmt("error: zig build test-baseline is not supported on a {s} target: the test binaries cannot compile there (see the test step above); run the tests on an x86 host", .{test_arch_name}),
+            b.fmt("error: zig build test-baseline is not supported for the {s} target: the test binaries cannot compile there (see the test step above); run the tests on an x86 host", .{test_arch_name}),
         ).step);
     } else {
         // Filtered runs compile only the matching root, as `test` does:
@@ -981,7 +1202,7 @@ pub fn build(b: *std.Build) void {
     const test_baseline_main_step = b.step("test-baseline-main", "Run the baseline main test binary only");
     if (test_arch_blocked) {
         test_baseline_main_step.dependOn(&b.addFail(
-            b.fmt("error: zig build test-baseline-main is not supported on a {s} target: the test binaries cannot compile there (see the test step above); run the tests on an x86 host", .{test_arch_name}),
+            b.fmt("error: zig build test-baseline-main is not supported for the {s} target: the test binaries cannot compile there (see the test step above); run the tests on an x86 host", .{test_arch_name}),
         ).step);
     } else {
         test_baseline_main_step.dependOn(&run_mod_tests_baseline.step);
@@ -989,7 +1210,7 @@ pub fn build(b: *std.Build) void {
     const test_baseline_engine_step = b.step("test-baseline-engine", "Run the baseline engine test binary only");
     if (test_arch_blocked) {
         test_baseline_engine_step.dependOn(&b.addFail(
-            b.fmt("error: zig build test-baseline-engine is not supported on a {s} target: the test binaries cannot compile there (see the test step above); run the tests on an x86 host", .{test_arch_name}),
+            b.fmt("error: zig build test-baseline-engine is not supported for the {s} target: the test binaries cannot compile there (see the test step above); run the tests on an x86 host", .{test_arch_name}),
         ).step);
     } else {
         test_baseline_engine_step.dependOn(&run_engine_tests_baseline.step);
@@ -1015,7 +1236,7 @@ pub fn build(b: *std.Build) void {
     });
     if (!test_arch_blocked) install_test_binaries.dependOn(&install_engine_tests.step);
     if (test_arch_blocked) {
-        const fail = b.addFail(b.fmt("error: zig build test is not supported on a {s} target: Zig maps callconv(.winapi) by architecture and only x86/x86_64 map to a convention the test binaries compile with (aarch64_win is unimplemented in stage2, thumb fails its pointer casts, and other arches hit unreachable in std.lang), so the test binaries cannot compile. A plain `zig build` of the library on {s} succeeds; run the tests on an x86 host (see the aarch64 note in README.md).", .{ test_arch_name, test_arch_name }));
+        const fail = b.addFail(b.fmt("error: zig build test is not supported for the {s} target: Zig maps callconv(.winapi) by architecture and only x86/x86_64 map to a convention the test binaries compile with (aarch64_win is unimplemented in stage2, thumb fails its pointer casts, and other arches hit unreachable in std.lang), so the test binaries cannot compile. A plain `zig build` of the library on {s} succeeds; run the tests on an x86 host (see the aarch64 note in README.md).", .{ test_arch_name, test_arch_name }));
         install_test_binaries.dependOn(&fail.step);
     }
 
@@ -1025,8 +1246,8 @@ pub fn build(b: *std.Build) void {
     // library plus native_rib_test, mostly Debug info) would cost every build
     // and cross-compile a link nobody runs. The `test` step compiles mock.asi
     // and `zig build harnesses` every harness, so none breaks unnoticed;
-    // `make harnesses` installs only what it runs (native_rib_test +
-    // mock.asi).
+    // `make harnesses` installs what it runs (native_rib_test + mock.asi,
+    // plus test_media/ when present).
     const harness_step = b.step("harnesses", "Compile the C test harnesses and native_rib_test (installs nothing)");
     const c_tests = [_]struct { name: []const u8, source: []const u8 }{
         .{ .name = "play_test", .source = "tests/play_test.c" },
@@ -1067,6 +1288,9 @@ pub fn build(b: *std.Build) void {
         });
         exe.pie = true;
         exe.link_z_relro = true;
+        exe.link_z_lazy = false;
+        exe.link_z_notext = false;
+        exe.linker_dynamicbase = true;
         exe.root_module.addObject(obj);
         if (!test_arch_blocked) harness_step.dependOn(&exe.step);
     }
@@ -1101,6 +1325,13 @@ pub fn build(b: *std.Build) void {
     // on the optimize-mode linker default, and a default change ships it
     // partial-RELRO unnoticed.
     mock_asi.link_z_relro = true;
+    mock_asi.link_z_lazy = false;
+    // Same PE assertions as `lib` and test executables: ASLR (dynamicbase)
+    // and text relocations refused by state, rather than relying on an
+    // LLD/compile-step default a Zig bump could flip for this one
+    // installed library. No-op on ELF (see `lib` above).
+    mock_asi.linker_dynamicbase = true;
+    mock_asi.link_z_notext = false;
     // Installed as mock.asi (dest_sub_path): plugin discovery only probes
     // *.asi/*.m3d/*.flt names (isPluginExtension), never the platform default
     // libmock.so / mock.dll.
@@ -1117,21 +1348,24 @@ pub fn build(b: *std.Build) void {
     // later `make harnesses` or test run could read a stale copy.
     if (!test_arch_blocked) harness_step.dependOn(&mock_asi.step);
     if (test_arch_blocked) {
-        const fail = b.addFail(b.fmt("error: zig build harnesses is not supported on a {s} target: Zig maps callconv(.winapi) by architecture and only x86/x86_64 map to a convention the harness binaries compile with (aarch64_win is unimplemented in stage2, thumb fails its pointer casts, and other arches hit unreachable in std.lang), so the harness binaries cannot compile. A plain `zig build` of the library on {s} succeeds; run the harnesses on an x86 host (see the aarch64 note in README.md).", .{ test_arch_name, test_arch_name }));
+        const fail = b.addFail(b.fmt("error: zig build harnesses is not supported for the {s} target: Zig maps callconv(.winapi) by architecture and only x86/x86_64 map to a convention the harness binaries compile with (aarch64_win is unimplemented in stage2, thumb fails its pointer casts, and other arches hit unreachable in std.lang), so the harness binaries cannot compile. A plain `zig build` of the library on {s} succeeds; run the harnesses on an x86 host (see the aarch64 note in README.md).", .{ test_arch_name, test_arch_name }));
         harness_step.dependOn(&fail.step);
     }
     // The plugin-loading test reads zig-out/bin/plugins/mock.asi. A
     // cross-compile (-Dtarget=x86-windows) installs a PE image at that path,
     // so the test step re-installs its own-target copy first, else dlopen
     // fails with NotElfFile after any Windows build. The per-root steps
-    // (test-main, and test-baseline-main) run that same plugin-loading test
+    // (every per-root step) run that same plugin-loading test
     // through `make test FILTER=...`, so they depend on the install too:
     // without it a clean tree fails with MissingMockPlugin and names no
-    // step to run first. (test-baseline-main's conversion tests read no
+    // step to run first. (A baseline step's conversion tests read no
     // fixture, but sharing the dep keeps every root step self-sufficient.)
     if (!test_arch_blocked) test_step.dependOn(&install_mock.step);
     if (!test_arch_blocked) test_main_step.dependOn(&install_mock.step);
+    if (!test_arch_blocked) test_engine_step.dependOn(&install_mock.step);
+    if (!test_arch_blocked) test_baseline_step.dependOn(&install_mock.step);
     if (!test_arch_blocked) test_baseline_main_step.dependOn(&install_mock.step);
+    if (!test_arch_blocked) test_baseline_engine_step.dependOn(&install_mock.step);
 
     // Native RIB test. Reuses the musl-resolved test bundle (tb) to avoid the
     // glibc host crt1.o .sframe relocation the linker can't handle.
@@ -1155,13 +1389,16 @@ pub fn build(b: *std.Build) void {
     });
     native_rib_test.pie = true;
     native_rib_test.link_z_relro = true;
+    native_rib_test.link_z_lazy = false;
+    native_rib_test.link_z_notext = false;
+    native_rib_test.linker_dynamicbase = true;
     native_rib_test.root_module.addIncludePath(b.path("deps"));
     native_rib_test.root_module.addIncludePath(b.path("src"));
     native_rib_test.root_module.addObject(tb.c_impl);
     if (!test_arch_blocked) harness_step.dependOn(&native_rib_test.step);
     const install_harness_step = b.step("install-harness", "Install native_rib_test and plugins/mock.asi (what `make harnesses` runs)");
     if (test_arch_blocked) {
-        const fail = b.addFail(b.fmt("error: zig build install-harness is not supported on a {s} target: Zig maps callconv(.winapi) by architecture and only x86/x86_64 map to a convention the harness binaries compile with (aarch64_win is unimplemented in stage2, thumb fails its pointer casts, and other arches hit unreachable in std.lang), so the harness binaries cannot compile. A plain `zig build` of the library on {s} succeeds; run the harnesses on an x86 host (see the aarch64 note in README.md).", .{ test_arch_name, test_arch_name }));
+        const fail = b.addFail(b.fmt("error: zig build install-harness is not supported for the {s} target: Zig maps callconv(.winapi) by architecture and only x86/x86_64 map to a convention the harness binaries compile with (aarch64_win is unimplemented in stage2, thumb fails its pointer casts, and other arches hit unreachable in std.lang), so the harness binaries cannot compile. A plain `zig build` of the library on {s} succeeds; run the harnesses on an x86 host (see the aarch64 note in README.md).", .{ test_arch_name, test_arch_name }));
         install_harness_step.dependOn(&fail.step);
     }
     if (!test_arch_blocked) install_harness_step.dependOn(&install_mock.step);
@@ -1189,8 +1426,14 @@ pub fn build(b: *std.Build) void {
         if (!test_arch_blocked) install_harness_step.dependOn(&install_media.step);
     } else |_| {
         if (!test_arch_blocked) {
-            const note = b.addSystemCommand(&.{ "sh", "-c", "echo 'note: test_media/ not found, test fixtures are not installed' >&2" });
+            // Not `"sh" -c`: a native Windows host has no POSIX shell on
+            // PATH, and the note needs no shell. The build runner itself
+            // (`zig run` on a literal) prints it on every host, in the
+            // same caches the outer build uses.
+            const note_src = b.addWriteFiles().add("note_test_media.zig", "pub fn main() !void { @import(\"std\").debug.print(\"note: test_media/ not found, test fixtures are not installed\\n\", .{}); }\n");
+            const note = b.addSystemCommand(&.{ "zig", "run" });
             note.stdio = .inherit;
+            note.addFileArg(note_src);
             install_harness_step.dependOn(&note.step);
         }
     }
@@ -1205,7 +1448,7 @@ pub fn build(b: *std.Build) void {
     const compile_all_step = b.step("compile-all", "Compile every artifact without installing or running anything");
     compile_all_step.dependOn(&lib.step);
     if (test_arch_blocked) {
-        const fail = b.addFail(b.fmt("error: zig build compile-all is not supported on a {s} target: the test and harness binaries cannot compile there (see the test step above); run it on an x86 host", .{test_arch_name}));
+        const fail = b.addFail(b.fmt("error: zig build compile-all is not supported for the {s} target: the test and harness binaries cannot compile there (see the test step above); run it on an x86 host", .{test_arch_name}));
         compile_all_step.dependOn(&fail.step);
     } else {
         compile_all_step.dependOn(&mod_tests.step);

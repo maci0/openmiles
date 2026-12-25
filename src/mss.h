@@ -14,10 +14,10 @@
  *
  * Declared: the core surface for playback, streaming, MIDI, 3D, RIB, filters,
  * timers, the Quick API, file I/O, and (8.0+) the Miles* event-system and
- * SoundBank API. Exported by the DLL but not declared: the v7 DSP-stage
- * surface, the AIL_add_*_event_step event-text builders, the v9 bus calls
- * (AIL_allocate_bus, AIL_set_sample_bus, and the other AIL_bus_* names), and
- * the legacy midiOut/DLS spellings. Per-function list:
+ * SoundBank API. Many exports have no declaration here (for example the v7
+ * DSP-stage surface, the AIL_add_*_event_step event-text builders, the v9
+ * bus calls, and the legacy midiOut/DLS spellings); `make check-header`
+ * reports the declared share per version. Per-function list:
  * docs/API_STATUS.md; export table: src/main.zig.
  */
 
@@ -169,7 +169,8 @@ typedef void* HREDBOOK;
  * untested version. Both tables follow, selected by OPENMILES_MSS_VERSION; they
  * list the slots the engine gives a default. An unlisted number is one this
  * build does not name, and the getter reads 0 for it; a number past the
- * 512-slot table is dropped by the setter and logged. The numbers are seeded in
+ * N_PREFS-slot table (46 pre-9.0, 40 at 9.x) is dropped by the setter and
+ * logged. The numbers are seeded in
  * `preferences` in src/root.zig; scripts/check_header.py holds the two in step,
  * so a moved slot fails the gate, not the caller. */
 /* BEGIN preference slots: everything between the two markers below is the
@@ -888,7 +889,9 @@ void        MSS_CALLBACK MilesSetBankFunctions(void const* functions);
 #if MSS_AT_LEAST(90)
 /* The SDK audition loader's function table (opaque); ignored. */
 void        MSS_CDECL    MilesEventSetAuditionFunctions(void const* functions);
-/* The bank loader's function table; this build has none and returns NULL. */
+/* The bank loader's function table last given to MilesSetBankFunctions, or
+ * NULL before any set. This build stores and returns it for the caller but
+ * never calls through it: it has no loader callbacks to bind it to. */
 void const* MSS_CALLBACK MilesGetBankFunctions(void);
 /* Opt into telemetry and the lightweight timer; both take the owning context
  * or NULL and are accepted and ignored. */

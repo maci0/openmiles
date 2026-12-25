@@ -30,10 +30,13 @@ EXIT_FAIL = 1
 EXIT_USAGE = 2
 
 
-DEPS_HINT = (
-    "pefile not importable; uv pip install --no-config --require-hashes "
+_UV_INSTALL = (
+    "UV_INDEX= UV_INDEX_URL= UV_EXTRA_INDEX_URL= UV_FIND_LINKS= UV_DEFAULT_INDEX= "
+    "uv pip install --no-config --require-hashes "
     "--default-index https://pypi.org/simple -r scripts/requirements.txt"
 )
+
+DEPS_HINT = f"pefile not importable; {_UV_INSTALL}"
 
 
 # The version scripts/requirements.txt pins (==, with hashes). A successful
@@ -58,22 +61,22 @@ def dep_problem() -> str | None:
         return "scripts/requirements.txt pins no pefile version"
     have = getattr(pefile, "__version__", None)
     if have is None:
-        return (
-            f"pefile reports no __version__ (pinned {PINNED_PEFILE_VERSION}); "
-            "uv pip install --no-config --require-hashes "
-            "--default-index https://pypi.org/simple -r scripts/requirements.txt"
-        )
+        return f"pefile reports no __version__ (pinned {PINNED_PEFILE_VERSION}); {_UV_INSTALL}"
     if have != PINNED_PEFILE_VERSION:
         return (
             f"pefile {have} installed, {PINNED_PEFILE_VERSION} pinned in "
-            "scripts/requirements.txt; uv pip install --no-config --require-hashes "
-            "--default-index https://pypi.org/simple -r scripts/requirements.txt"
+            f"scripts/requirements.txt; {_UV_INSTALL}"
         )
     return None
 
 
-def exports(path):
-    """Export names of a PE image, or raise ValueError naming the bad input."""
+def exports(path: str) -> set[str]:
+    """Return the export names of a PE image.
+
+    Raises:
+        ValueError: naming the bad input.
+
+    """
     problem = dep_problem()
     if problem is not None:
         raise ValueError(problem)
@@ -93,18 +96,28 @@ def exports(path):
         if hasattr(pe, "DIRECTORY_ENTRY_EXPORT"):
             for e in pe.DIRECTORY_ENTRY_EXPORT.symbols:
                 if e.name:
-                    out.add(e.name.decode())
+                    # PE export names are ASCII by specification; decode
+                    # explicitly so a stray byte fails here by name, not
+                    # by the locale default.
+                    try:
+                        out.add(e.name.decode("utf-8", errors="strict"))
+                    except UnicodeDecodeError as exc:
+                        msg = f"{path} carries a non-UTF-8 export name ({e.name!r})"
+                        raise ValueError(msg) from exc
         return out
     finally:
         pe.close()
 
 
-def norm(n):
+def norm(n: str) -> str:
     """Strip leading underscore and trailing @N, ignoring stdcall decoration."""
     return re.sub(r"@\d+$", "", n.lstrip("_"))
 
 
-def main(argv=None):  # ruff: ignore[complex-structure, too-many-branches]
+def main(  # ruff: ignore[complex-structure, too-many-branches]
+    argv: list[str] | None = None,
+) -> int:
+    """Diff two export tables, or report whether pefile is importable."""
     # Before argparse: the preflight passes no DLLs and only asks whether the
     # third-party import resolved.
     if argv is None:
@@ -115,12 +128,19 @@ def main(argv=None):  # ruff: ignore[complex-structure, too-many-branches]
             print(f"{PROG}: {problem}", file=sys.stderr)
             return EXIT_FAIL
         return EXIT_OK
-    # --help anywhere wins (argparse handles it past this point;
-    # `--check-deps --help` must not demand the DLLs). A stray positional
-    # beside --check-deps is a bad invocation, not silently ignored. Only
-    # tokens before -- are flags: after it --check-deps is a DLL name.
+    # --check-deps answers only as the sole argument, beside anything else
+    # it is a bad invocation naming it, not silently ignored. Only tokens
+    # before -- are flags: after it --check-deps is a DLL name. A stray
+    # sole-flag beside it (e.g. `--check-deps --help`) falls through to
+    # gate_parser/version_scan, which names the first -h/--help/--version
+    # token in argv order, as in every other gate.
     head = argv[: argv.index("--")] if "--" in argv else argv
-    if "--check-deps" in head and "-h" not in head and "--help" not in head:
+    if (
+        "--check-deps" in head
+        and "-h" not in head
+        and "--help" not in head
+        and "--version" not in head
+    ):
         print(
             "usage: check_exports.py [-h] [--version] [--check-deps] [--names-only] "
             "[--strict] OURS.dll REFERENCE.dll",

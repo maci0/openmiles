@@ -85,7 +85,55 @@ pub fn utf8PrefixValid(s: []const u8, max: usize) []const u8 {
     return s[0..n];
 }
 
+/// Whether `cp` is white space an export may be padded with: the ASCII
+/// controls and space, the Unicode space separators, and the line/paragraph
+/// separators. A launcher padding `OPENMILES_DEBUG`/`TMPDIR` with a no-break
+/// space must read as padding, not as part of the value.
+pub fn isUnicodeSpace(cp: u21) bool {
+    return switch (cp) {
+        0x09...0x0d, 0x20, 0x85, 0xa0, 0x1680, 0x2000...0x200a, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000 => true,
+        else => false,
+    };
+}
+
+/// `s` without leading or trailing Unicode white space (see isUnicodeSpace).
+/// Invalid UTF-8 stops the scan: the bytes stay, as a byte trim kept them.
+pub fn trimUnicodeSpace(s: []const u8) []const u8 {
+    var start: usize = 0;
+    while (start < s.len) {
+        const width = std.unicode.utf8ByteSequenceLength(s[start]) catch break;
+        if (start + width > s.len) break;
+        const cp = std.unicode.utf8Decode(s[start..][0..width]) catch break;
+        if (!isUnicodeSpace(cp)) break;
+        start += width;
+    }
+    var end = s.len;
+    while (end > start) {
+        // Back over continuation bytes to the lead byte, then decode it.
+        var lead = end - 1;
+        while (lead > start and (s[lead] & 0xc0) == 0x80) lead -= 1;
+        const width = std.unicode.utf8ByteSequenceLength(s[lead]) catch break;
+        if (lead + width != end) break;
+        const cp = std.unicode.utf8Decode(s[lead..][0..width]) catch break;
+        if (!isUnicodeSpace(cp)) break;
+        end = lead;
+    }
+    return s[start..end];
+}
+
 const testing = std.testing;
+test "trimUnicodeSpace trims ASCII and Unicode spaces" {
+    try testing.expectEqualStrings("1", trimUnicodeSpace(" \t1\r\n"));
+    try testing.expectEqualStrings("1", trimUnicodeSpace("\u{00a0}1\u{2003}"));
+    try testing.expectEqualStrings("off", trimUnicodeSpace("\u{202f}off\u{3000}"));
+    try testing.expectEqualStrings("", trimUnicodeSpace("\u{00a0}\u{2003}"));
+    try testing.expectEqualStrings("a b", trimUnicodeSpace("\u{2003}a b\u{00a0}"));
+    // Invalid UTF-8 is not white space: the scan stops and bytes stay.
+    try testing.expectEqualStrings("\xFF1", trimUnicodeSpace("\xFF1"));
+    try testing.expectEqualStrings("1\xFF", trimUnicodeSpace("1\xFF"));
+    try testing.expectEqualStrings("", trimUnicodeSpace(""));
+}
+
 test "utf8Prefix never cuts a character in half" {
     // Two-byte 'é' repeated: an odd cut lands mid-character, and a cut at the
     // boundary of a four-byte one is a third of the way into it.

@@ -1,10 +1,14 @@
 //! ASI plugin stream decoder: decoded plugin output presented as a miniaudio source.
 
 const std = @import("std");
-// Hub import kept for the allocator and RIB_INTERFACE_ENTRY; leaf-only
-// needs (log, fs, ceiling, result text) come from their utils owners so
-// this file does not reach them through the hub (root.zig pattern).
-const root = @import("../root.zig");
+// Leaf imports, not the root hub: readWholeFile from its utils/file_io.zig
+// owner (and log, fs, ceiling, result text, handle registry, allocator
+// from their utils owners), and RIB_INTERFACE_ENTRY from its rib/ owner
+// (filter.zig pattern). io is the single-threaded global, as in input.zig.
+const file_io = @import("../utils/file_io.zig");
+const rib_provider = @import("../rib/provider.zig");
+const handle_registry = @import("../utils/handle_registry.zig");
+const io: std.Io = std.Io.Threaded.global_single_threaded.io();
 const ma = @import("ma_c");
 const log = @import("../utils/logger.zig").log;
 const fs_compat = @import("../utils/fs_compat.zig");
@@ -12,6 +16,8 @@ const limits = @import("../utils/limits.zig");
 const ceilings = @import("../utils/ceilings.zig");
 const maResultDescription = @import("../utils/ma_result.zig").maResultDescription;
 const audio_encoding = @import("audio_encoding.zig");
+const alloc_mod = @import("../utils/allocator.zig");
+const textkey = @import("../utils/textkey.zig");
 
 // Match Miles' MP3 decoder: 16-bit PCM at the source's channels and rate
 // (OUTPUT CHANNELS and OUTPUT RATE attributes). ASI process and seek use raw
@@ -21,7 +27,7 @@ const output_bits: u16 = 16;
 /// Most live ASI streams. Each holds an open decoder (a file handle and its
 /// decode buffers), freed only by its close, so an open-without-close loop
 /// must stop here; a real game streams a handful at once.
-pub const max_open_asi_streams: usize = 256;
+const max_open_asi_streams: usize = 256;
 var live_asi_streams: std.atomic.Value(usize) = .init(0);
 
 /// Built-in ASI (Audio Stream Interface) codec implementation backed by miniaudio.
@@ -51,18 +57,18 @@ const ASI_Stream_Impl = struct {
             return error.TooManyStreams;
         }
         errdefer ceilings.releaseSlot(&live_asi_streams);
-        const self = try root.global_allocator.create(ASI_Stream_Impl);
-        errdefer root.global_allocator.destroy(self);
+        const self = try alloc_mod.global_allocator.create(ASI_Stream_Impl);
+        errdefer alloc_mod.global_allocator.destroy(self);
         self.* = .{ .decoder = undefined };
         // One bounded whole-file read, the same cap every loader uses.
         // readWholeFile refuses an empty or past-cap stat, a short read,
         // and a file that grew after its stat, so the decoder's extent is
         // the allocation, never the header's claim.
-        self.image = root.readWholeFile(filename) catch |err| {
+        self.image = file_io.readWholeFile(filename) catch |err| {
             log("ASI_Stream_Impl.open: cannot read '{s}' ({any})\n", .{ filename, err });
             return error.DecoderInitFailed;
         };
-        errdefer root.global_allocator.free(self.image);
+        errdefer alloc_mod.global_allocator.free(self.image);
         // Channels and rate 0: the decoder's own, so callers sizing buffers
         // from the source format get the source's frames (not 44100 Hz stereo).
         var config = ma.ma_decoder_config_init(ma.ma_format_s16, 0, 0);
@@ -73,29 +79,33 @@ const ASI_Stream_Impl = struct {
             log("ASI_Stream_Impl.open: ma_decoder_init_memory('{s}') failed with {d} ({s})\n", .{ filename, result, maResultDescription(result) });
             return error.DecoderInitFailed;
         }
-        root.trackLiveHandle(.asi_stream, @intFromPtr(self));
+        handle_registry.trackLiveHandle(.asi_stream, @intFromPtr(self));
         return self;
     }
     pub fn close(self: *ASI_Stream_Impl) void {
         // Claim by address first, touching no field, as Sample.deinit
         // does: a repeat release names freed memory.
-        if (!root.claimHandleRelease(.asi_stream, @intFromPtr(self))) {
+        if (!handle_registry.claimHandleRelease(.asi_stream, @intFromPtr(self))) {
             log("ASI_Stream_Impl.close: this handle has already been released; the close is ignored\n", .{});
             return;
         }
         ceilings.releaseSlot(&live_asi_streams);
         _ = ma.ma_decoder_uninit(&self.decoder);
-        root.global_allocator.free(self.image);
-        root.global_allocator.destroy(self);
+        alloc_mod.global_allocator.free(self.image);
+        alloc_mod.global_allocator.destroy(self);
     }
 };
 
 const ASI_stream = anyopaque;
 
 fn openmiles_ASI_stream_open(file_tag: u32, filename: [*:0]const u8, open_flags: u32) callconv(.c) ?*ASI_stream {
-    log("openmiles.ASI_stream_open: {s} (tag={d}, flags={d})\n", .{ filename, file_tag, open_flags });
-    const stream = ASI_Stream_Impl.open(std.mem.span(filename)) catch |err| {
-        log("ASI_stream_open('{s}', tag={d}): failed ({any})\n", .{ filename, file_tag, err });
+    const bounded_name = limits.boundedCString(filename, std.fs.max_path_bytes) orelse {
+        log("openmiles.ASI_stream_open: file name has no terminator within the path limit (tag={d}, flags={d})\n", .{ file_tag, open_flags });
+        return null;
+    };
+    log("openmiles.ASI_stream_open: {s} (tag={d}, flags={d})\n", .{ bounded_name, file_tag, open_flags });
+    const stream = ASI_Stream_Impl.open(bounded_name) catch |err| {
+        log("ASI_stream_open('{s}', tag={d}): failed ({any})\n", .{ bounded_name, file_tag, err });
         return null;
     };
     return @ptrCast(stream);
@@ -142,16 +152,19 @@ fn openmiles_ASI_stream_seek(stream: *ASI_stream, pos: i32) callconv(.c) i32 {
 
 fn openmiles_ASI_stream_attribute(stream: *ASI_stream, name: [*:0]const u8) callconv(.c) i32 {
     const s: *ASI_Stream_Impl = @ptrCast(@alignCast(stream));
-    const attr = std.mem.span(name);
+    const attr = limits.boundedCString(name, limits.max_caller_string_bytes) orelse return 0;
+    // Attribute names are identity keys like every other name registry
+    // (textkey: full case folding plus NFC), so a game asking "output bits"
+    // gets the same answer as "OUTPUT BITS" instead of a silent 0.
     // Saturate: u32 decoder values may not fit the i32 attribute return.
-    if (std.mem.eql(u8, attr, "OUTPUT RATE")) return std.math.cast(i32, s.decoder.outputSampleRate) orelse std.math.maxInt(i32);
-    if (std.mem.eql(u8, attr, "OUTPUT CHANNELS")) return std.math.cast(i32, s.decoder.outputChannels) orelse std.math.maxInt(i32);
-    if (std.mem.eql(u8, attr, "OUTPUT BITS")) return output_bits;
+    if (textkey.eqlFolded(attr, "OUTPUT RATE")) return std.math.cast(i32, s.decoder.outputSampleRate) orelse std.math.maxInt(i32);
+    if (textkey.eqlFolded(attr, "OUTPUT CHANNELS")) return std.math.cast(i32, s.decoder.outputChannels) orelse std.math.maxInt(i32);
+    if (textkey.eqlFolded(attr, "OUTPUT BITS")) return output_bits;
     return 0;
 }
 
-pub fn get_ASI_INTERFACE() [7]root.RIB_INTERFACE_ENTRY {
-    return [_]root.RIB_INTERFACE_ENTRY{
+pub fn get_ASI_INTERFACE() [7]rib_provider.RIB_INTERFACE_ENTRY {
+    return [_]rib_provider.RIB_INTERFACE_ENTRY{
         .{ .entry_type = .RIB_FUNCTION, .name = "ASI stream open", .token = @intFromPtr(&openmiles_ASI_stream_open), .subtype = 0 },
         .{ .entry_type = .RIB_FUNCTION, .name = "ASI stream close", .token = @intFromPtr(&openmiles_ASI_stream_close), .subtype = 0 },
         .{ .entry_type = .RIB_FUNCTION, .name = "ASI stream process", .token = @intFromPtr(&openmiles_ASI_stream_process), .subtype = 0 },
@@ -174,7 +187,7 @@ test "ASI stream read and seek move the decode position" {
     // Per-test tmp dir: a fixed cwd name reused a killed run's stale ramp.wav.
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
-    try tmp.dir.writeFile(root.io, .{ .sub_path = "ramp.wav", .data = wav });
+    try tmp.dir.writeFile(io, .{ .sub_path = "ramp.wav", .data = wav });
     var path_buf: [256]u8 = @splat(0);
     // ASI_stream_open spans a sentinel-terminated name, so the buffer must be
     // zero-filled; a bufPrint slice leaves stack garbage past its end.
@@ -188,6 +201,10 @@ test "ASI stream read and seek move the decode position" {
     try testing.expectEqual(@as(i32, output_bits), openmiles_ASI_stream_attribute(stream, "OUTPUT BITS"));
     try testing.expectEqual(@as(i32, 1), openmiles_ASI_stream_attribute(stream, "OUTPUT CHANNELS"));
     try testing.expectEqual(@as(i32, 22050), openmiles_ASI_stream_attribute(stream, "OUTPUT RATE"));
+    // Attribute names fold like every other identity key: a lower-case
+    // spelling of the same name gets the same answer, not a silent 0.
+    try testing.expectEqual(@as(i32, output_bits), openmiles_ASI_stream_attribute(stream, "output bits"));
+    try testing.expectEqual(@as(i32, 22050), openmiles_ASI_stream_attribute(stream, "Output Rate"));
     const bytes_per_frame: usize = 2;
 
     // The mono ramp comes back as it went in, one 16-bit sample a frame.
@@ -210,19 +227,19 @@ test "ASI stream open refuses a file past the image cap" {
     defer tmp.cleanup();
     const wav = try audio_encoding.buildWavFromPcm(testing.allocator, "abcd", 1, 22050, 16);
     defer testing.allocator.free(wav);
-    try tmp.dir.writeFile(root.io, .{ .sub_path = "cap.wav", .data = wav });
+    try tmp.dir.writeFile(io, .{ .sub_path = "cap.wav", .data = wav });
     var path_buf: [256]u8 = @splat(0);
     const path = try std.fmt.bufPrint(&path_buf, ".zig-cache{c}tmp{c}{s}{c}cap.wav", .{ std.fs.path.sep, std.fs.path.sep, &tmp.sub_path, std.fs.path.sep });
     const ok = ASI_Stream_Impl.open(path) catch return error.StreamOpenFailed;
     ok.close();
-    const f = try fs_compat.openFile(root.io, path, .{ .mode = .read_write });
-    defer f.close(root.io);
+    const f = try fs_compat.openFile(io, path, .{ .mode = .read_write });
+    defer f.close(io);
     var zeros: [4096]u8 = @splat(0);
     var written: u64 = 0;
     const target = limits.max_file_load_bytes + 1;
     while (written < target) {
         const want: usize = @intCast(@min(target - written, @as(u64, zeros.len)));
-        try f.writePositionalAll(root.io, zeros[0..want], written);
+        try f.writePositionalAll(io, zeros[0..want], written);
         written += want;
     }
     const refused = ASI_Stream_Impl.open(path);
@@ -235,7 +252,7 @@ test "ASI stream registry refuses streams past its ceiling" {
     defer testing.allocator.free(wav);
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
-    try tmp.dir.writeFile(root.io, .{ .sub_path = "cap2.wav", .data = wav });
+    try tmp.dir.writeFile(io, .{ .sub_path = "cap2.wav", .data = wav });
     var path_buf: [256]u8 = @splat(0);
     const path = try std.fmt.bufPrint(&path_buf, ".zig-cache{c}tmp{c}{s}{c}cap2.wav", .{ std.fs.path.sep, std.fs.path.sep, &tmp.sub_path, std.fs.path.sep });
     var streams: std.ArrayListUnmanaged(*ASI_Stream_Impl) = .empty;

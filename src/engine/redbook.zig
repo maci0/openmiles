@@ -19,17 +19,20 @@ fn nowMs() i64 {
 pub const max_open_redbooks: usize = 16;
 var live_redbooks: std.atomic.Value(usize) = .init(0);
 
-// REDBOOK_* codes as src/mss.h defines them: STOPPED=0, PLAYING=1, PAUSED=2.
-// ERROR (3) is returned only by the API wrapper for a null handle, never a
-// live Redbook state, so it is not an enum variant.
+// REDBOOK_* codes as src/mss.h defines them: STOPPED=0, PLAYING=1, PAUSED=2,
+// ERROR=3. A live handle is never `.error` (no engine path stores it, so the
+// position switch below still covers every state a handle can be in); the
+// variant exists so the set is closed and the null-handle return in the API
+// wrapper names the enum instead of a bare literal, as SMP_*/SEQ_* do.
 pub const RedbookStatus = enum(u32) {
     stopped = 0,
     playing = 1,
     paused = 2,
+    @"error" = 3, // REDBOOK_ERROR
 };
 
 /// The REDBOOK_ERROR code src/mss.h defines; returned when no handle is given.
-pub const redbook_status_error: u32 = 3;
+pub const redbook_status_error: u32 = @backingInt(RedbookStatus.@"error");
 
 /// Software Redbook (CD audio) emulation.
 ///
@@ -61,14 +64,14 @@ pub const Redbook = struct {
         errdefer ceilings.releaseSlot(&live_redbooks);
         const self = try allocator.create(Redbook);
         self.* = .{ .allocator = allocator };
-        handle_registry.trackLiveHandle(self.allocator, .redbook, @intFromPtr(self));
+        handle_registry.trackLiveHandle(.redbook, @intFromPtr(self));
         return self;
     }
 
     pub fn deinit(self: *Redbook) void {
         // Claim by address first, touching no field, as Sample.deinit
         // does: a repeat release names freed memory.
-        if (!handle_registry.claimHandleRelease(self.allocator, .redbook, @intFromPtr(self))) {
+        if (!handle_registry.claimHandleRelease(.redbook, @intFromPtr(self))) {
             log("Redbook.deinit: this handle has already been released; the release is ignored\n", .{});
             return;
         }
@@ -77,6 +80,16 @@ pub const Redbook = struct {
     }
 
     pub fn play(self: *Redbook, start_ms: u32, end_ms: u32) void {
+        // A repeat of the same play while playing (or paused on it) is the
+        // same logical operation: restart the clock and position would
+        // rewind a running CD track a second time. A different range is a
+        // new play and restarts.
+        if (self.status != .stopped and
+            self.start_offset_ms == start_ms and
+            self.track_end == end_ms)
+        {
+            return;
+        }
         self.current_track = 0;
         self.start_offset_ms = start_ms;
         self.track_end = end_ms;
@@ -116,7 +129,7 @@ pub const Redbook = struct {
         return switch (self.status) {
             .playing => clamp(@as(i64, self.start_offset_ms) + (nowMs() - self.play_start_ms)),
             .paused => clamp(self.paused_position_ms),
-            .stopped => 0,
+            .stopped, .@"error" => 0,
         };
     }
 };

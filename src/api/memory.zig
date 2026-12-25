@@ -16,9 +16,23 @@ var stored_free_fn: ?*anyopaque = null;
 
 pub fn AIL_mem_alloc_lock(size: u32) callconv(.winapi) ?*anyopaque {
     log("AIL_mem_alloc_lock(size={d})\n", .{size});
+    openmiles.clearLastError();
+    // Game/asset-derived sizes pass the file-load ceiling like every other
+    // caller-sized image; honouring a multi-GiB claim is an OOM/exhaustion
+    // vector, and legitimate lock allocations stay far below the bound.
+    if (@as(u64, size) > openmiles.max_file_load_bytes) {
+        log("AIL_mem_alloc_lock(size={d}): exceeds the size limit\n", .{size});
+        openmiles.setLastErrorFmt("AIL_mem_alloc_lock: cannot allocate {d} bytes", .{size});
+        return null;
+    }
     // malloc(0) is implementation-defined (may return null, aliasing OOM):
     // hand back a 1-byte allocation so every success is freeable storage.
-    return std.c.malloc(size +| 1);
+    const ptr = std.c.malloc(size +| 1);
+    if (ptr == null) {
+        log("AIL_mem_alloc_lock(size={d}): allocation failed\n", .{size});
+        openmiles.setLastErrorFmt("AIL_mem_alloc_lock: cannot allocate {d} bytes", .{size});
+    }
+    return ptr;
 }
 // MSS_alloc_info/MSS_free_info: the SDK's file/line-tracked debug allocation
 // hooks. The metadata (user/filename/line) is ignored; allocation goes through
@@ -26,8 +40,18 @@ pub fn AIL_mem_alloc_lock(size: u32) callconv(.winapi) ?*anyopaque {
 pub fn MSS_alloc_info(size: usize, user: usize, filename: ?[*:0]const u8, line: u32) callconv(.winapi) ?*anyopaque {
     _ = user;
     _ = filename;
-    _ = line;
-    return std.c.malloc(size +| 1);
+    openmiles.clearLastError();
+    if (@as(u64, size) > openmiles.max_file_load_bytes) {
+        log("MSS_alloc_info(size={d}, line={d}): exceeds the size limit\n", .{ size, line });
+        openmiles.setLastErrorFmt("MSS_alloc_info: cannot allocate {d} bytes", .{size});
+        return null;
+    }
+    const ptr = std.c.malloc(size +| 1);
+    if (ptr == null) {
+        log("MSS_alloc_info(size={d}, line={d}): allocation failed\n", .{ size, line });
+        openmiles.setLastErrorFmt("MSS_alloc_info: cannot allocate {d} bytes", .{size});
+    }
+    return ptr;
 }
 pub fn MSS_free_info(ptr: ?*anyopaque, user: usize, filename: ?[*:0]const u8, line: u32) callconv(.winapi) void {
     _ = user;
@@ -35,9 +59,13 @@ pub fn MSS_free_info(ptr: ?*anyopaque, user: usize, filename: ?[*:0]const u8, li
     _ = line;
     if (ptr) |p| std.c.free(p);
 }
-pub fn AIL_mem_free_lock(ptr: *anyopaque) callconv(.winapi) void {
-    log("AIL_mem_free_lock(ptr={*})\n", .{ptr});
-    std.c.free(ptr);
+pub fn AIL_mem_free_lock(ptr: ?*anyopaque) callconv(.winapi) void {
+    // A game routinely frees a failed allocation's null result; free(NULL)
+    // is a no-op in C, and taking a non-optional here traps in Debug and is
+    // UB when the caller passes 0 through the raw ABI.
+    const p = ptr orelse return;
+    log("AIL_mem_free_lock(ptr={*})\n", .{p});
+    std.c.free(p);
 }
 pub fn AIL_mem_use_malloc(malloc_fn: ?*anyopaque) callconv(.winapi) ?*anyopaque {
     // SDK (genericmss.cpp): return the previous allocator, then install the new

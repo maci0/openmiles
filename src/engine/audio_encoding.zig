@@ -6,11 +6,22 @@ const std = @import("std");
 // owners keeps the edge one-way (the limits.zig/speaker.zig pattern).
 const ma = @import("ma_c");
 const log = @import("../utils/logger.zig").log;
+const builtin = @import("builtin");
 const limits = @import("../utils/limits.zig");
 const maResultDescription = @import("../utils/ma_result.zig").maResultDescription;
 
 /// Bytes an IMA ADPCM WAV header occupies before its payload.
 const adpcm_header_size: usize = 8 + 4 + 8 + 20 + 8 + 4 + 8;
+
+fn wr16(b: []u8, p: *usize, v: u16) void {
+    std.mem.writeInt(u16, b[p.*..][0..2], v, .little);
+    p.* += 2;
+}
+
+fn wr32(b: []u8, p: *usize, v: u32) void {
+    std.mem.writeInt(u32, b[p.*..][0..4], v, .little);
+    p.* += 4;
+}
 
 /// Samples per channel in one IMA ADPCM block: one from the 4-byte-per-channel
 /// header plus one per remaining nibble. `block_size` must exceed the header
@@ -18,7 +29,7 @@ const adpcm_header_size: usize = 8 + 4 + 8 + 20 + 8 + 4 + 8;
 /// Shared by the writers here and the reader in audio_detect.zig so block walk
 /// and sample count cannot drift.
 pub fn imaSamplesPerBlock(block_size: u32, channels: u32) u32 {
-    return (block_size - 4 * channels) * 8 / (4 * channels) + 1;
+    return @divFloor((block_size - 4 * channels) * 8, 4 * channels) + 1;
 }
 
 /// Write the RIFF/WAVE + fmt (IMA ADPCM) + fact + data header for a `data_size`
@@ -35,20 +46,8 @@ fn writeAdpcmWavHeader(
     total_per_ch: u32,
     data_size: u32,
 ) usize {
-    const avg_bps: u32 = @intCast(@min(@as(u64, rate) * block_size / samples_per_block, std.math.maxInt(u32)));
+    const avg_bps: u32 = @intCast(@min(@divFloor(@as(u64, rate) * block_size, samples_per_block), std.math.maxInt(u32)));
     var o: usize = 0;
-    const wr16 = struct {
-        fn f(b: []u8, p: *usize, v: u16) void {
-            std.mem.writeInt(u16, b[p.*..][0..2], v, .little);
-            p.* += 2;
-        }
-    }.f;
-    const wr32 = struct {
-        fn f(b: []u8, p: *usize, v: u32) void {
-            std.mem.writeInt(u32, b[p.*..][0..4], v, .little);
-            p.* += 4;
-        }
-    }.f;
     @memcpy(buf[o .. o + 4], "RIFF");
     o += 4;
     wr32(buf, &o, @intCast(buf.len - 8));
@@ -75,6 +74,36 @@ fn writeAdpcmWavHeader(
     return o;
 }
 
+/// Copy `sample_count` little-endian 16-bit samples out of a caller buffer
+/// the engine does not own. The buffer is byte data (the C ABI gives void*):
+/// casting it to a const i16 pointer assumes the caller aligned it to 2
+/// bytes, which traps on the strict-alignment claimed targets (aarch64,
+/// riscv64, ARM, thumb) and reads byte-swapped on a big-endian host, since
+/// WAV PCM is little-endian. Bytes in, explicit endian out; null past
+/// `max_bytes` (`sample_count` samples are 2x bytes) or on allocation
+/// failure. The caller frees the copy with `allocator`.
+pub fn copyLePcm16Owned(allocator: std.mem.Allocator, ptr: *const anyopaque, sample_count: usize, max_bytes: u64) ?[]i16 {
+    if (@as(u64, @intCast(sample_count)) > max_bytes / 2) return null;
+    const bytes: [*]const u8 = @ptrCast(ptr);
+    const out = allocator.alloc(i16, sample_count) catch |err| {
+        // Null also answers an oversize request above, so name which and the
+        // size: the mixer (the one caller that omits rather than fails)
+        // reports only this log, not a last-error string.
+        log("copyLePcm16Owned: cannot allocate {d} bytes for {d} samples ({any})\n", .{ sample_count * @sizeOf(i16), sample_count, err });
+        return null;
+    };
+    const src = bytes[0 .. sample_count * 2];
+    if (builtin.cpu.arch.endian() == .little) {
+        // Native little-endian (every claimed target): one memcpy, no swap
+        // test or per-sample readInt. Still byte-wise, never a cast: the
+        // caller buffer may be unaligned.
+        @memcpy(@as([]u8, @ptrCast(out)), src);
+    } else {
+        for (0..sample_count) |i| out[i] = std.mem.readInt(i16, src[i * 2 ..][0..2], .little);
+    }
+    return out;
+}
+
 /// Wrap encoded IMA ADPCM blocks in a WAV container for a standard WAV decoder
 /// (miniaudio). Same header as buildAdpcmWav, payload copied verbatim.
 /// `block_size` is the block alignment; `total_per_ch` the decoded samples per
@@ -93,6 +122,15 @@ pub fn wrapAdpcmInWav(alloc: std.mem.Allocator, adpcm: []const u8, block_size: u
     // wrapped copy must stay within the shared load ceiling.
     if (@as(u64, @intCast(adpcm.len)) > limits.max_file_load_bytes) return error.InvalidParam;
     if (adpcm.len > std.math.maxInt(u32)) return error.InvalidParam;
+    // total_per_ch is a header value at every caller that asks for a wrap, so
+    // bound it by the maximum the supplied blocks can hold (one partial final
+    // block still occupies a whole block). A lying count otherwise inflates
+    // the wrapped header alone, and the decoder then trusts it over the
+    // blocks actually present.
+    {
+        const max_total: u64 = @divFloor(@as(u64, adpcm.len + block_size - 1), block_size) * samples_per_block; // ceil blocks
+        if (@as(u64, total_per_ch) > max_total) return error.InvalidParam;
+    }
     const data_size: u32 = @intCast(adpcm.len);
     var buf = try alloc.alloc(u8, adpcm_header_size + adpcm.len);
     errdefer alloc.free(buf);
@@ -115,18 +153,6 @@ fn writePcmWavHeader(
     const byte_rate: u32 = sample_rate *| @as(u32, channels) *| (@as(u32, bits) / 8);
     const riff_size: u32 = 36 + data_size;
     var o: usize = 0;
-    const wr16 = struct {
-        fn f(b: []u8, p: *usize, v: u16) void {
-            std.mem.writeInt(u16, b[p.*..][0..2], v, .little);
-            p.* += 2;
-        }
-    }.f;
-    const wr32 = struct {
-        fn f(b: []u8, p: *usize, v: u32) void {
-            std.mem.writeInt(u32, b[p.*..][0..4], v, .little);
-            p.* += 4;
-        }
-    }.f;
     @memcpy(buf[o .. o + 4], "RIFF");
     o += 4;
     wr32(buf, &o, riff_size);
@@ -147,6 +173,24 @@ fn writePcmWavHeader(
     return o;
 }
 
+/// Block alignment for a PCM header, or null when no header represents the
+/// parameters exactly: zero channels or a non-multiple-of-8 bit depth
+/// understate block_align/byte_rate (bits/8 floors), a frame size
+/// overflowing the u16 block_align saturates there, and byte_rate past
+/// u32 saturates at u32, so the fields disagree. Overflowing inputs are
+/// refused instead of emitting an inconsistent WAV.
+fn pcmBlockAlign(channels: u16, sample_rate: u32, bits: u16) ?u16 {
+    if (channels == 0 or bits == 0 or bits % 8 != 0) return null;
+    const bytes_per_sample: u32 = @as(u32, bits) / 8;
+    if (@as(u32, channels) *| bytes_per_sample > std.math.maxInt(u16)) return null;
+    // byte_rate must also fit its u32 field exactly: 2e9 Hz stereo 16-bit
+    // is 8e9 B/s, and saturating the field would disagree with
+    // rate*channels*bytes_per_sample.
+    const byte_rate_wide: u64 = @as(u64, sample_rate) * @as(u64, channels) * @as(u64, bytes_per_sample);
+    if (byte_rate_wide > std.math.maxInt(u32)) return null;
+    return @intCast(@as(u32, channels) * bytes_per_sample);
+}
+
 /// Write a 44-byte PCM WAV header for `data_size` payload bytes into `buf`
 /// (at least 44 long), leaving the payload area untouched. Returns false
 /// when no header represents the parameters exactly (the checks
@@ -161,16 +205,7 @@ pub fn writePcmWavHeaderIfValid(
     if (buf.len < 44) return false;
     if (data_size + 44 > limits.max_file_load_bytes) return false;
     if (data_size > std.math.maxInt(u32) - 44) return false;
-    // Reject parameters no whole-byte PCM header represents exactly: zero
-    // channels or a non-multiple-of-8 bit depth understate block_align/
-    // byte_rate (bits/8 floors), and a frame size overflowing the u16
-    // block_align saturates there while byte_rate saturates at u32, so the
-    // fields disagree. Overflowing inputs error instead of emitting an
-    // inconsistent WAV.
-    if (channels == 0 or bits == 0 or bits % 8 != 0) return false;
-    const bytes_per_sample: u32 = @as(u32, bits) / 8;
-    if (@as(u32, channels) *| bytes_per_sample > std.math.maxInt(u16)) return false;
-    const block_align: u16 = @intCast(@as(u32, channels) * bytes_per_sample);
+    const block_align = pcmBlockAlign(channels, sample_rate, bits) orelse return false;
     _ = writePcmWavHeader(buf, channels, sample_rate, bits, block_align, @intCast(data_size));
     return true;
 }
@@ -179,21 +214,7 @@ pub fn buildWavFromPcm(allocator: std.mem.Allocator, pcm_data: []const u8, chann
     // Bound before allocating (+44 header fits inside the same ceiling).
     if (@as(u64, @intCast(pcm_data.len)) + 44 > limits.max_file_load_bytes) return error.InvalidParam;
     if (pcm_data.len > std.math.maxInt(u32) - 44) return error.InvalidParam;
-    // Reject parameters no whole-byte PCM header represents exactly: zero
-    // channels or a non-multiple-of-8 bit depth understate block_align/
-    // byte_rate (bits/8 floors), and a frame size overflowing the u16
-    // block_align saturates there while byte_rate saturates at u32, so the
-    // fields disagree. Overflowing inputs error instead of emitting an
-    // inconsistent WAV.
-    if (channels == 0 or bits == 0 or bits % 8 != 0) return error.InvalidParam;
-    const bytes_per_sample: u32 = @as(u32, bits) / 8;
-    if (@as(u32, channels) *| bytes_per_sample > std.math.maxInt(u16)) return error.InvalidParam;
-    // byte_rate must also fit its u32 field exactly: 2e9 Hz stereo 16-bit is
-    // 8e9 B/s, and saturating the field to u32max would write a header whose
-    // byte_rate disagrees with rate*channels*bytes_per_sample.
-    const byte_rate_wide: u64 = @as(u64, sample_rate) * @as(u64, channels) * @as(u64, bytes_per_sample);
-    if (byte_rate_wide > std.math.maxInt(u32)) return error.InvalidParam;
-    const block_align: u16 = @intCast(@as(u32, channels) * bytes_per_sample);
+    const block_align = pcmBlockAlign(channels, sample_rate, bits) orelse return error.InvalidParam;
     const buf = try allocator.alloc(u8, pcm_data.len + 44);
     const o = writePcmWavHeader(buf, channels, sample_rate, bits, block_align, @intCast(pcm_data.len));
     @memcpy(buf[o..], pcm_data);
@@ -214,6 +235,8 @@ fn imaEncode(sample: i16, predictor: *i32, step_idx: *i32) u8 {
     // step_idx is 0..88 on entry: callers seed 0 and the clamp at the foot of
     // this fn keeps it there, so the table read needs no per-sample clamp.
     const step = ima_step_table[@intCast(step_idx.*)];
+    const step_half = step >> 1;
+    const step_quarter = step >> 2;
     var diff: i32 = @as(i32, sample) - predictor.*;
     var nibble: u8 = 0;
     if (diff < 0) {
@@ -224,17 +247,17 @@ fn imaEncode(sample: i16, predictor: *i32, step_idx: *i32) u8 {
         nibble |= 4;
         diff -= step;
     }
-    if (diff >= step >> 1) {
+    if (diff >= step_half) {
         nibble |= 2;
-        diff -= step >> 1;
+        diff -= step_half;
     }
-    if (diff >= step >> 2) {
+    if (diff >= step_quarter) {
         nibble |= 1;
     }
     var delta: i32 = step >> 3;
     if (nibble & 4 != 0) delta += step;
-    if (nibble & 2 != 0) delta += step >> 1;
-    if (nibble & 1 != 0) delta += step >> 2;
+    if (nibble & 2 != 0) delta += step_half;
+    if (nibble & 1 != 0) delta += step_quarter;
     if (nibble & 8 != 0) predictor.* -= delta else predictor.* += delta;
     predictor.* = std.math.clamp(predictor.*, -32768, 32767);
     // Clamp keeps step_idx in 0..88 for the next call (the table deltas
@@ -263,6 +286,10 @@ pub fn buildAdpcmWav(alloc: std.mem.Allocator, pcm: [*]const i16, total_per_ch: 
     // wrap before later checks could see it.
     if (total_per_ch > std.math.maxInt(u32)) return error.InvalidParam;
     const num_blocks: usize = total_per_ch / samples_per_block + @intFromBool(total_per_ch % samples_per_block != 0);
+    // Samples past the end encode as 0 in every block below; hoist the
+    // per-sample bounds checks into this remainder count (samples present
+    // in the last block; every earlier block is full).
+    const last_blk_samples: usize = if (num_blocks == 0) 0 else total_per_ch - (num_blocks - 1) * samples_per_block;
     // Reject inputs whose encoded size would not fit the 32-bit WAV size fields.
     const data_bytes: usize = num_blocks *| block_size;
     if (@as(u64, @intCast(data_bytes)) + adpcm_header_size > limits.max_file_load_bytes) return error.InvalidParam;
@@ -281,26 +308,42 @@ pub fn buildAdpcmWav(alloc: std.mem.Allocator, pcm: [*]const i16, total_per_ch: 
     var sr: i32 = 0;
     for (0..num_blocks) |blk| {
         const blk_start = blk * samples_per_block;
+        // Present samples in this block: full except the last, which
+        // holds the remainder (total_per_ch % samples_per_block, or a
+        // full block when the total divides evenly).
+        const blk_present: usize = if (blk + 1 < num_blocks) samples_per_block else last_blk_samples;
         const blk_out = buf[o .. o + block_size];
         o += block_size;
         if (channels == 1) {
-            const init_s: i16 = if (blk_start < total_per_ch) pcm[blk_start] else 0;
+            const init_s: i16 = if (blk_present > 0) pcm[blk_start] else 0;
             var pred: i32 = init_s;
             std.mem.writeInt(i16, blk_out[0..2][0..2], init_s, .little);
             blk_out[2] = @intCast(sidx);
             blk_out[3] = 0;
             var si: usize = 1;
             var ob: usize = 4;
-            while (ob < block_size) : (ob += 1) {
-                const s0: i16 = if (blk_start + si < total_per_ch) pcm[blk_start + si] else 0;
-                si += 1;
-                const s1: i16 = if (blk_start + si < total_per_ch) pcm[blk_start + si] else 0;
-                si += 1;
-                blk_out[ob] = imaEncode(s0, &pred, &sidx) | (imaEncode(s1, &pred, &sidx) << 4);
+            if (blk_present == samples_per_block) {
+                // Full block: the byte loop stays inside total_per_ch, so
+                // the per-sample bounds test cannot fire.
+                while (ob < block_size) : (ob += 1) {
+                    const s0 = pcm[blk_start + si];
+                    si += 1;
+                    const s1 = pcm[blk_start + si];
+                    si += 1;
+                    blk_out[ob] = imaEncode(s0, &pred, &sidx) | (imaEncode(s1, &pred, &sidx) << 4);
+                }
+            } else {
+                while (ob < block_size) : (ob += 1) {
+                    const s0: i16 = if (si < blk_present) pcm[blk_start + si] else 0;
+                    si += 1;
+                    const s1: i16 = if (si < blk_present) pcm[blk_start + si] else 0;
+                    si += 1;
+                    blk_out[ob] = imaEncode(s0, &pred, &sidx) | (imaEncode(s1, &pred, &sidx) << 4);
+                }
             }
         } else {
-            const il: i16 = if (blk_start < total_per_ch) pcm[blk_start * 2] else 0;
-            const ir: i16 = if (blk_start < total_per_ch) pcm[blk_start * 2 + 1] else 0;
+            const il: i16 = if (blk_present > 0) pcm[blk_start * 2] else 0;
+            const ir: i16 = if (blk_present > 0) pcm[blk_start * 2 + 1] else 0;
             var pl: i32 = il;
             var pr: i32 = ir;
             std.mem.writeInt(i16, blk_out[0..2][0..2], il, .little);
@@ -309,6 +352,10 @@ pub fn buildAdpcmWav(alloc: std.mem.Allocator, pcm: [*]const i16, total_per_ch: 
             std.mem.writeInt(i16, blk_out[4..6][0..2], ir, .little);
             blk_out[6] = @intCast(sr);
             blk_out[7] = 0;
+            // Full blocks need no per-sample bounds test: every earlier
+            // block is full (blk_present == samples_per_block), so the
+            // group is present whenever it starts inside the block.
+            const full_blk = blk_present == samples_per_block;
             var grp: usize = 0;
             var ob: usize = 8;
             while (ob + 8 <= block_size) : ({
@@ -316,18 +363,32 @@ pub fn buildAdpcmWav(alloc: std.mem.Allocator, pcm: [*]const i16, total_per_ch: 
                 ob += 8;
             }) {
                 const base = blk_start + 1 + grp * 8;
+                if (full_blk) {
+                    for (0..4) |b| {
+                        const si0 = base + b * 2;
+                        const si1 = base + b * 2 + 1;
+                        blk_out[ob + b] = imaEncode(pcm[si0 * 2], &pl, &sl) | (imaEncode(pcm[si1 * 2], &pl, &sl) << 4);
+                    }
+                    for (0..4) |b| {
+                        const si0 = base + b * 2;
+                        const si1 = base + b * 2 + 1;
+                        blk_out[ob + 4 + b] = imaEncode(pcm[si0 * 2 + 1], &pr, &sr) | (imaEncode(pcm[si1 * 2 + 1], &pr, &sr) << 4);
+                    }
+                    continue;
+                }
+                const rel = base - blk_start;
                 for (0..4) |b| {
                     const si0 = base + b * 2;
                     const si1 = base + b * 2 + 1;
-                    const l0: i16 = if (si0 < total_per_ch) pcm[si0 * 2] else 0;
-                    const l1: i16 = if (si1 < total_per_ch) pcm[si1 * 2] else 0;
+                    const l0: i16 = if (rel + b * 2 < blk_present) pcm[si0 * 2] else 0;
+                    const l1: i16 = if (rel + b * 2 + 1 < blk_present) pcm[si1 * 2] else 0;
                     blk_out[ob + b] = imaEncode(l0, &pl, &sl) | (imaEncode(l1, &pl, &sl) << 4);
                 }
                 for (0..4) |b| {
                     const si0 = base + b * 2;
                     const si1 = base + b * 2 + 1;
-                    const r0: i16 = if (si0 < total_per_ch) pcm[si0 * 2 + 1] else 0;
-                    const r1: i16 = if (si1 < total_per_ch) pcm[si1 * 2 + 1] else 0;
+                    const r0: i16 = if (rel + b * 2 < blk_present) pcm[si0 * 2 + 1] else 0;
+                    const r1: i16 = if (rel + b * 2 + 1 < blk_present) pcm[si1 * 2 + 1] else 0;
                     blk_out[ob + 4 + b] = imaEncode(r0, &pr, &sr) | (imaEncode(r1, &pr, &sr) << 4);
                 }
             }
@@ -342,11 +403,12 @@ pub const DecodedPcm = struct {
     rate: u32,
 };
 
-/// Decode a WAV-wrapped IMA-ADPCM image to owned interleaved 16-bit PCM.
-/// Shared by the mixer source path and AIL_decompress_ADPCM, which wrap the
-/// raw blocks and drive the same miniaudio decode. The channel count is
-/// clamped to at least 1 so the frames-per-chunk division cannot divide by 0.
-pub fn decodeWavToPcm(allocator: std.mem.Allocator, wav: []const u8) !DecodedPcm {
+/// Decode at most `max_frames` frames of a WAV-wrapped IMA-ADPCM image to
+/// owned interleaved 16-bit PCM (null = to the end, as
+/// decodeWavToPcm). The mixer passes the frames its output reaches as a
+/// prefix bound: frames past the bound are never read by the mix, and the
+/// decoder is sequential, so stopping there yields the same prefix bits.
+pub fn decodeWavToPcmFrameLimit(allocator: std.mem.Allocator, wav: []const u8, max_frames: ?u64) !DecodedPcm {
     var decoder: ma.ma_decoder = undefined;
     var cfg = ma.ma_decoder_config_init(ma.ma_format_s16, 0, 0);
     const init_result = ma.ma_decoder_init_memory(wav.ptr, wav.len, &cfg, &decoder);
@@ -370,8 +432,15 @@ pub fn decodeWavToPcm(allocator: std.mem.Allocator, wav: []const u8) !DecodedPcm
     if (length_result != ma.MA_SUCCESS) {
         log("decodeWavToPcm: measuring the decoded length failed ({d}: {s}); the decode grows on demand\n", .{ length_result, maResultDescription(length_result) });
     }
+    const frame_cap: u64 = blk: {
+        // A prefix bound past the stream length still decodes to the end.
+        const by_limit = max_frames orelse std.math.maxInt(u64);
+        const bound = @min(by_limit, length_frames);
+        break :blk if (length_result == ma.MA_SUCCESS) bound else by_limit;
+    };
     if (length_frames > 0) {
-        const hint: u64 = @min(@min(length_frames *| @as(u64, channels), std.math.maxInt(usize)), limits.max_file_load_bytes / 2);
+        const hint_frames = @min(length_frames, frame_cap);
+        const hint: u64 = @min(@min(hint_frames *| @as(u64, channels), std.math.maxInt(usize)), limits.max_file_load_bytes / 2);
         list.ensureTotalCapacity(allocator, @intCast(hint)) catch |err| {
             log("decodeWavToPcm: reserving {d} samples failed ({any}); the decode grows on demand\n", .{ hint, err });
         };
@@ -385,7 +454,7 @@ pub fn decodeWavToPcm(allocator: std.mem.Allocator, wav: []const u8) !DecodedPcm
     // Heap-buffered (16-byte aligned): a stack array did not reliably
     // prevent a misaligned ma_int16 write inside miniaudio's IMA decoder.
     const chunk_items: usize = 4096 * 4;
-    while (true) {
+    while (@as(u64, list.items.len) / channels < frame_cap) {
         const spare = list.capacity - list.items.len;
         const want: usize = if (spare >= chunk_items) chunk_items else blk: {
             if (spare == 0) {
@@ -395,7 +464,8 @@ pub fn decodeWavToPcm(allocator: std.mem.Allocator, wav: []const u8) !DecodedPcm
             break :blk list.capacity - list.items.len;
         };
         const buf = list.allocatedSlice()[list.items.len..];
-        const chunk_frames: u64 = @intCast(@min(want, buf.len) / channels);
+        const have_frames: u64 = @as(u64, @intCast(list.items.len)) / channels;
+        const chunk_frames: u64 = @min(@as(u64, @intCast(@min(want, buf.len) / channels)), frame_cap - have_frames);
         if (chunk_frames == 0) return error.DecodeFailed;
         var fr: u64 = 0;
         const read_result = ma.ma_decoder_read_pcm_frames(&decoder, buf.ptr, chunk_frames, &fr);
@@ -422,6 +492,14 @@ pub fn decodeWavToPcm(allocator: std.mem.Allocator, wav: []const u8) !DecodedPcm
     return .{ .samples = samples, .channels = channels, .rate = rate };
 }
 
+/// Decode a WAV-wrapped IMA-ADPCM image to owned interleaved 16-bit PCM.
+/// Shared by the mixer source path and AIL_decompress_ADPCM, which wrap the
+/// raw blocks and drive the same miniaudio decode. The channel count is
+/// clamped to at least 1 so the frames-per-chunk division cannot divide by 0.
+pub fn decodeWavToPcm(allocator: std.mem.Allocator, wav: []const u8) !DecodedPcm {
+    return decodeWavToPcmFrameLimit(allocator, wav, null);
+}
+
 test "build helpers refuse inputs past the load ceiling before allocating" {
     const testing = std.testing;
     const alloc = testing.allocator;
@@ -430,4 +508,20 @@ test "build helpers refuse inputs past the load ceiling before allocating" {
     @memset(big, 0);
     try testing.expectError(error.InvalidParam, wrapAdpcmInWav(alloc, big, 512, 1, 22050, 1));
     try testing.expectError(error.InvalidParam, buildWavFromPcm(alloc, big, 1, 22050, 16));
+}
+
+test "copyLePcm16Owned reads little-endian bytes and refuses past the ceiling" {
+    const testing = std.testing;
+    const alloc = testing.allocator;
+    // Unaligned source: byte 1 of an owned buffer, as a caller buffer may be.
+    const raw = try alloc.alloc(u8, 9);
+    defer alloc.free(raw);
+    const bytes = [_]u8{ 0xff, 0x01, 0x00, 0xff, 0x7f, 0x00, 0x80, 0x34, 0x12 };
+    @memcpy(raw, &bytes);
+    const pcm = copyLePcm16Owned(alloc, @ptrCast(raw.ptr + 1), 4, limits.max_file_load_bytes).?;
+    defer alloc.free(pcm);
+    try testing.expectEqual(@as(i16, 0x1234), pcm[3]);
+    try testing.expectEqualSlices(i16, &.{ 1, 32767, -32768 }, pcm[0..3]);
+    // Past the ceiling: refused before allocating.
+    try testing.expect(copyLePcm16Owned(alloc, @ptrCast(raw.ptr), 4, 6) == null);
 }

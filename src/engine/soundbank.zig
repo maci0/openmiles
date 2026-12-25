@@ -1,8 +1,12 @@
 //! MSS v8+ SoundBank loader (the `BANK`-tagged format of Miles 9.x SDK
 //! hlbank.cpp). Parses the metadata block (header, the Events / Environments /
 //! Presets / Sounds asset tables, the string table) for the soundbank
-//! query/enumeration API. Asset *data* (preset values, event-step bytecode)
-//! stays opaque: executing it needs the Miles event VM, a separate subsystem.
+//! query/enumeration API. Soundbank asset lookup by name
+//! (`soundAssetFilename`/`soundAssetInfo` below, behind
+//! `AIL_sound_asset_filename`/`AIL_sound_asset_info` in `src/api/v8.zig` and
+//! `src/api/v9.zig`) is implemented here. Asset *data* (preset values,
+//! event-step bytecode) stays opaque: executing it needs the Miles event VM,
+//! a separate subsystem.
 //!
 //! Banks for the 32-bit mss32.dll store 4-byte pointer slots holding
 //! file-relative offsets, which the loader resolves. Every offset read is
@@ -14,6 +18,7 @@ const std = @import("std");
 // wide-string leaves, and root imports this file back, so the edge stays
 // one-way (the limits.zig/speaker.zig pattern in root.zig).
 const fs_compat = @import("../utils/fs_compat.zig");
+const textkey = @import("../utils/textkey.zig");
 const wide = @import("../utils/wide.zig");
 const log = @import("../utils/logger.zig").log;
 const io: std.Io = std.Io.Threaded.global_single_threaded.io();
@@ -257,11 +262,11 @@ pub const Bank = struct {
     // past the block (over-read under ReleaseFast). Immutable after load, so
     // sharing is race-free.
     name_buf: [5]u8 = @splat(0),
-    /// Whether the 4-byte name field ended in a character rather than a NUL,
-    /// i.e. name_buf is shorter because a multi-byte character was cut, not
-    /// because the field ended. A caller name longer than the read-back
-    /// matches a full field and mismatches one that ended.
-    name_field_full: bool = false,
+    /// The raw SoundBankName field bytes (before the character cut above),
+    /// for the open-time name check. The cut read-back cannot serve: a
+    /// decomposed caller spelling is longer than the precomposed read-back
+    /// and its bytes past that length are real alphabet, not the cut.
+    name_field: [bank_name_field_bytes]u8 = @splat(0),
     filename: [:0]u8,
     /// Resolved `filename`; the registry dedup key. Owned like `filename`
     /// (sentinel-typed, the slice type its allocator frees) and freed with the
@@ -302,6 +307,12 @@ pub const Bank = struct {
     }
     pub fn name(self: *const Bank) [*:0]const u8 {
         return @ptrCast(&self.name_buf);
+    }
+
+    /// The raw field name for the open-time check: field bytes up to the
+    /// first NUL (a full field has none).
+    pub fn nameField(self: *const Bank) []const u8 {
+        return std.mem.sliceTo(&self.name_field, 0);
     }
 
     fn countFor(self: *const Bank, which: AssetKind) u32 {
@@ -369,7 +380,7 @@ pub const Bank = struct {
         var i: u32 = 0;
         while (i < count) : (i += 1) {
             if (self.entryNameAt(which, i)) |nm| {
-                if (std.ascii.eqlIgnoreCase(nm, target)) return i;
+                if (textkey.eqlFolded(nm, target)) return i;
             }
         }
         return null;
@@ -377,29 +388,22 @@ pub const Bank = struct {
 
     const IndexHit = union(enum) { entry: u32, absent, unavailable };
 
-    /// Hash-index lookup of a case-lowered `target`.
+    /// Hash-index lookup of the folded key of `target`.
     fn indexGet(self: *const Bank, ix: *const NameIndex, target: []const u8) IndexHit {
-        // The map is keyed on lowered names. A target already lowercase
-        // probes as-is, one probe and no copy; anything else takes the
-        // lowered copy below. Same probe key either way.
-        var lowered = true;
-        for (target) |c| {
-            if (std.ascii.toLower(c) != c) {
-                lowered = false;
-                break;
-            }
+        // The map is keyed on folded names (case folding plus NFC, see
+        // textkey.zig), so an NFD or upper-case probe finds the NFC entry
+        // the scan would find. A probe whose key exceeds the stack buffer
+        // (or an allocation failure) reads as unavailable and scans instead.
+        var buf: [512]u8 = undefined;
+        if (textkey.writeFoldedIfFits(&buf, target)) |key| {
+            return if (ix.map.get(key)) |e| .{ .entry = e } else .absent;
         }
-        if (lowered) return if (ix.map.get(target)) |e| .{ .entry = e } else .absent;
-        var buf: [128]u8 = undefined;
-        if (target.len > buf.len) {
-            const heap = self.allocator.alloc(u8, target.len) catch |err| {
-                log("soundbank: cannot copy lookup name '{s}' ({any}); the entry reads as unavailable\n", .{ target, err });
-                return .unavailable;
-            };
-            defer self.allocator.free(heap);
-            return if (ix.map.get(std.ascii.lowerString(heap, target))) |e| .{ .entry = e } else .absent;
-        }
-        return if (ix.map.get(std.ascii.lowerString(&buf, target))) |e| .{ .entry = e } else .absent;
+        const heap = textkey.allocFolded(self.allocator, target) catch |err| {
+            log("soundbank: cannot copy lookup name '{s}' ({any}); the entry reads as unavailable\n", .{ target, err });
+            return .unavailable;
+        };
+        defer self.allocator.free(heap);
+        return if (ix.map.get(heap)) |e| .{ .entry = e } else .absent;
     }
 
     /// Name of table entry `i`, or null when the offset escapes the metadata.
@@ -430,7 +434,7 @@ pub const Bank = struct {
         var i: u32 = 0;
         while (i < count) : (i += 1) {
             const nm = self.entryNameAt(which, i) orelse continue;
-            const key = try std.ascii.allocLowerString(self.allocator, nm);
+            const key = try textkey.allocFolded(self.allocator, nm);
             // One hash lookup, not contains+put. A name already present keeps
             // its entry: first occurrence wins, as in the scan.
             const gop = idx.map.getOrPut(self.allocator, key) catch |err| {
@@ -713,7 +717,7 @@ pub fn loadFromMemory(allocator: std.mem.Allocator, filename: []const u8, image:
     @memcpy(name_field[0..nlen], image[off_name..][0..nlen]);
     const cut_name = wide.utf8Prefix(&name_field, nlen);
     @memcpy(self.name_buf[0..cut_name.len], cut_name);
-    self.name_field_full = nlen == bank_name_field_bytes and name_field[bank_name_field_bytes - 1] != 0;
+    @memcpy(self.name_field[0..nlen], name_field[0..nlen]);
 
     // Build the events/sounds indexes before registryAdd publishes the Bank:
     // no other thread can reach it, so no lock and no race. A failed build
@@ -1104,12 +1108,38 @@ test "closeAllBanks forces still-open banks out of the registry" {
     std.mem.writeInt(i32, img[off_version..][0..4], @bitCast(BANK_VERSION), .little);
     std.mem.writeInt(i32, img[off_meta_size..][0..4], @intCast(header_size), .little);
     try testing.expectEqual(@as(u32, 0), loadedCount());
-    const leaked = try loadFromMemory(testing.allocator, "leaked.mbnk", &img);
-    _ = leaked;
+    _ = try loadFromMemory(testing.allocator, "leaked.mbnk", &img);
     try testing.expectEqual(@as(u32, 1), loadedCount());
     closeAllBanks();
     try testing.expectEqual(@as(u32, 0), loadedCount());
     const again = try loadFromMemory(testing.allocator, "again.mbnk", &img);
     defer again.deinit();
     try testing.expectEqual(@as(u32, 1), loadedCount());
+}
+
+test "event lookup folds Unicode case and normalization in index and scan" {
+    const testing = std.testing;
+    var img: [256]u8 = undefined;
+    @memset(&img, 0);
+    writeU32(&img, off_tag, BANK_TAG);
+    writeU32(&img, off_version, @bitCast(BANK_VERSION));
+    const ev_off: u32 = header_size;
+    const name_off: u32 = header_size + asset_entry_size;
+    const entry_name = "caf\u{00e9}";
+    @memcpy(img[name_off..][0..entry_name.len], entry_name);
+    img[name_off + entry_name.len] = 0;
+    writeU32(&img, off_events, ev_off);
+    writeU32(&img, off_event_count, 1);
+    writeU32(&img, ev_off, name_off);
+    const total = name_off + entry_name.len + 1;
+    writeU32(&img, off_meta_size, @intCast(total));
+    const bank = try loadFromMemory(testing.allocator, "fold.mbnk", img[0..total]);
+    defer bank.deinit();
+    try testing.expectEqual(@as(u32, 0), bank.findEntry(.events, "cafe\u{301}") orelse return error.NoEvent);
+    try testing.expectEqual(@as(u32, 0), bank.findEntry(.events, "CAF\u{00c9}") orelse return error.NoEvent);
+    // Scan path: drop the built index (freeing its keys) so findEntry scans.
+    bank.event_index.deinit(bank.allocator);
+    bank.event_index = .{};
+    try testing.expectEqual(@as(u32, 0), bank.findEntry(.events, "cafe\u{301}") orelse return error.NoEvent);
+    try testing.expect(bank.findEntry(.events, "cafe") == null);
 }

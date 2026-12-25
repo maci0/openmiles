@@ -58,56 +58,50 @@ pub fn v6Scale128(value: i32) i32 {
 /// so the copies cannot drift.
 pub const pan_center_factor: f32 = 0.812252196;
 
-/// MSS pan law `x^0.3` evaluated by `pow`. x is a unit-clamped pan (0..1)
-/// at every caller, so x == 0 and x == 1 are exact (pow(0, 0.3) == 0,
-/// pow(1, 0.3) == 1) and skip the libm call those callers otherwise pay
-/// at hard pans and silent volumes.
-pub fn panPow03(x: f32) f32 {
+/// `pow` with exact fast paths at 0 and 1: those results are exact for
+/// every exponent below, so skipping libm there loses no bits. Callers
+/// clamp to 0..1 first except `panRatioPow10_3`, whose NaN/Inf fall
+/// through to `pow` (comparisons are false), as its callers branch on.
+fn powExact01(x: f32, exp: f32) f32 {
     if (x == 0.0) return 0.0;
     if (x == 1.0) return 1.0;
-    return std.math.pow(f32, x, 0.3);
+    return std.math.pow(f32, x, exp);
 }
 
-/// MSS volume law `v^(10/6)` evaluated by `pow`, with the same exact-zero
-/// skip: v == 0 and v == 1 are exact, and every caller clamps v to 0..1 first.
+/// MSS pan law `x^0.3`. x is a unit-clamped pan (0..1) at every caller.
+pub fn panPow03(x: f32) f32 {
+    return powExact01(x, 0.3);
+}
+
+/// MSS volume law `v^(10/6)`; every caller clamps v to 0..1 first.
 pub fn volumePow(v: f32) f32 {
-    if (v == 0.0) return 0.0;
-    if (v == 1.0) return 1.0;
-    return std.math.pow(f32, v, 10.0 / 6.0);
+    return powExact01(v, 10.0 / 6.0);
 }
 
 /// Inverse pan law `x^-0.3` for the volume reconstructions, which call it
-/// only on a pan above MSS_EPSILON. x == 1 is exact (pow(1, -0.3) == 1);
-/// every other x keeps the libm call and its bits.
+/// only on a pan above MSS_EPSILON. 0 is never passed, so its fast path
+/// is unreachable; the generic helper keeps one definition.
 pub fn invPanPow03(x: f32) f32 {
-    if (x == 1.0) return 1.0;
-    return std.math.pow(f32, x, -0.3);
+    return powExact01(x, -0.3);
 }
 
 /// Inverse volume law `v^(6/10)` for the level reconstructions, applied
-/// to `@max(save_volume, 0)`. v == 0 and v == 1 are exact; every other v
-/// keeps the libm call and its bits.
+/// to `@max(save_volume, 0)`.
 pub fn invVolumePow06(v: f32) f32 {
-    if (v == 0.0) return 0.0;
-    if (v == 1.0) return 1.0;
-    return std.math.pow(f32, v, 6.0 / 10.0);
+    return powExact01(v, 6.0 / 10.0);
 }
 
 /// Level-ratio law `rl^(10/3)` for the pan reconstructions, where rl is an
-/// already-clamped finite-or-nonfinite ratio. rl == 0 and rl == 1 are
-/// exact; every other rl keeps the libm call and its bits (NaN and Inf
-/// included, which the callers branch on).
+/// already-clamped finite-or-nonfinite ratio.
 pub fn panRatioPow10_3(rl: f32) f32 {
-    if (rl == 0.0) return 0.0;
-    if (rl == 1.0) return 1.0;
-    return std.math.pow(f32, rl, 10.0 / 3.0);
+    return powExact01(rl, 10.0 / 3.0);
 }
 
-/// Convert an MSS 0-127 volume to a linear gain (0.0-1.0) with a perceptual
-/// curve approximating original MSS attenuation (~60 dB dynamic range), where
-/// low values (e.g. 30/127) attenuate dramatically. The curve `(v/127)^(10/6)`
-/// matches `AIL_API_set_sample_volume_pan` (0.5 -> -10 dB): value 30 -> gain
-/// ~0.090 (vs linear ~0.236). See `volume_to_gain_table`.
+/// Convert an MSS 0-127 volume to a linear gain (0.0-1.0). The curve is
+/// `(v/127)^(10/6)` from MSS 6.5, which matches
+/// `AIL_API_set_sample_volume_pan` (0.5 -> -10 dB): value 30 -> gain ~0.090
+/// (vs linear ~0.236). Before 6.5 the table is linear `v/127`. See
+/// `volume_to_gain_table`.
 pub fn mssVolumeToGain(value: i32) f32 {
     if (value <= 0) return 0.0;
     if (value >= 127) return 1.0;

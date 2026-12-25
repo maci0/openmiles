@@ -28,9 +28,13 @@ comptime {
     _ = @import("engine/timer.zig");
     _ = @import("engine/xmidi.zig");
     _ = @import("rib/provider.zig");
+    _ = @import("utils/allocator.zig");
     _ = @import("utils/atomic64.zig");
+    _ = @import("utils/ceilings.zig");
     _ = @import("utils/clock.zig");
     _ = @import("utils/dynlib.zig");
+    _ = @import("utils/error_state.zig");
+    _ = @import("utils/file_io.zig");
     _ = @import("utils/fs_compat.zig");
     _ = @import("utils/handle_registry.zig");
     _ = @import("utils/limits.zig");
@@ -39,8 +43,10 @@ comptime {
     _ = @import("utils/ma_result.zig");
     _ = @import("utils/mss_math.zig");
     _ = @import("utils/name_random.zig");
+    _ = @import("utils/path_safety.zig");
     _ = @import("utils/saturate.zig");
     _ = @import("utils/soundinfo.zig");
     _ = @import("utils/speaker.zig");
+    _ = @import("utils/textkey.zig");
     _ = @import("utils/wide.zig");
 }

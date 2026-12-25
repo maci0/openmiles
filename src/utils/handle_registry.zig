@@ -1,10 +1,20 @@
 //! Live/released handle-address registries for repeat-close forgiveness.
 //!
-//! Leaf module (same pattern as clock.zig/ma_result.zig) so engine files
-//! avoid importing root.zig; `root.zig` re-exports `HandleKind`,
-//! `trackLiveHandle`, and `claimHandleRelease` bound to `global_allocator`.
-//! Backing storage is process-lifetime from `registry_allocator` (caller's
-//! allocator is unused and kept only for signature stability).
+//! Leaf module: imports only std, plus the allocator the caller passes
+//! in, so engine files that must not import the root hub (input.zig,
+//! redbook.zig) reach the claim without a back edge. Same leaf pattern as
+//! clock.zig and ma_result.zig. `root.zig` re-exports
+//! `HandleKind`, `trackLiveHandle` and `claimHandleRelease` under their
+//! public names, bound to `global_allocator`; the registry state itself
+//! lives here, so every caller names the one registry.
+//!
+//! The backing storage is fixed and process-lifetime: the registries
+//! allocate only from their own process-stable allocator (see
+//! `registry_allocator` below), never a caller's. A per-test
+//! (leak-checked) allocator would report the registries' growth as
+//! that test's leaks and, once that allocator is gone, leave the maps
+//! pointing into freed memory for the next test to dereference. Callers
+//! therefore pass no allocator.
 
 const std = @import("std");
 const log = @import("logger.zig").log;
@@ -132,8 +142,7 @@ var released_handles: KeySet = .{};
 /// Record `addr` as a live `kind` handle. Called at creation; failure to
 /// record (allocation) only loses repeat-close forgiveness, never the
 /// handle.
-pub fn trackLiveHandle(allocator: std.mem.Allocator, kind: HandleKind, addr: usize) void {
-    _ = allocator;
+pub fn trackLiveHandle(kind: HandleKind, addr: usize) void {
     mutex.lockUncancelable(io);
     defer mutex.unlock(io);
     const key = packKey(kind, addr);
@@ -149,13 +158,27 @@ pub fn trackLiveHandle(allocator: std.mem.Allocator, kind: HandleKind, addr: usi
     }
 }
 
+/// Whether `addr`/`kind` has already been claimed as released (its live
+/// entry is gone and the address is retained in the released set).
+/// Address-only, like `claimHandleRelease`: a caller deciding whether a
+/// possibly-freed handle is a repeat must not dereference it first, so
+/// this is the gate before any field read. An address never tracked (past
+/// the live cap, or never tracked) and still untracked reads false, so
+/// such a caller keeps its old path exactly as before.
+pub fn isHandleReleased(kind: HandleKind, addr: usize) bool {
+    mutex.lockUncancelable(io);
+    defer mutex.unlock(io);
+    const key = packKey(kind, addr);
+    if (live_handles.contains(key)) return false;
+    return released_handles.contains(key);
+}
+
 /// Claim one release of `addr`/`kind`: true the first time (the live entry
 /// is removed and the address retained as released), false on every repeat
 /// (live entry gone, released entry present). Address-only: `addr` may
 /// name freed memory and is never dereferenced. A handle that was never
 /// tracked (past the live cap) claims true once, by absence.
-pub fn claimHandleRelease(allocator: std.mem.Allocator, kind: HandleKind, addr: usize) bool {
-    _ = allocator;
+pub fn claimHandleRelease(kind: HandleKind, addr: usize) bool {
     mutex.lockUncancelable(io);
     defer mutex.unlock(io);
     const key = packKey(kind, addr);
@@ -174,25 +197,23 @@ const testing = std.testing;
 
 test "track then claim once; a repeat claim is refused until re-tracked" {
     // The global sets grow through the registry's own process-stable
-    // allocator, never the caller's, so no test allocator reports them.
+    // allocator, never a test allocator, so no test reports them.
     // Addresses are unique to this test.
-    const alloc = @import("../root.zig").global_allocator;
-    trackLiveHandle(alloc, .sample, 0x5a0001);
+    trackLiveHandle(.sample, 0x5a0001);
     // Duplicate track is a no-op: one claim still succeeds exactly once.
-    trackLiveHandle(alloc, .sample, 0x5a0001);
-    try testing.expect(claimHandleRelease(alloc, .sample, 0x5a0001));
-    try testing.expect(!claimHandleRelease(alloc, .sample, 0x5a0001));
+    trackLiveHandle(.sample, 0x5a0001);
+    try testing.expect(claimHandleRelease(.sample, 0x5a0001));
+    try testing.expect(!claimHandleRelease(.sample, 0x5a0001));
     // The same address under another kind is a different handle.
-    try testing.expect(claimHandleRelease(alloc, .filter, 0x5a0001));
-    trackLiveHandle(alloc, .sample, 0x5a0001);
-    try testing.expect(claimHandleRelease(alloc, .sample, 0x5a0001));
-    try testing.expect(!claimHandleRelease(alloc, .sample, 0x5a0001));
+    try testing.expect(claimHandleRelease(.filter, 0x5a0001));
+    trackLiveHandle(.sample, 0x5a0001);
+    try testing.expect(claimHandleRelease(.sample, 0x5a0001));
+    try testing.expect(!claimHandleRelease(.sample, 0x5a0001));
 }
 
 test "an untracked address claims true once, by absence" {
-    const alloc = @import("../root.zig").global_allocator;
-    try testing.expect(claimHandleRelease(alloc, .timer, 0x5a0002));
-    try testing.expect(!claimHandleRelease(alloc, .timer, 0x5a0002));
+    try testing.expect(claimHandleRelease(.timer, 0x5a0002));
+    try testing.expect(!claimHandleRelease(.timer, 0x5a0002));
 }
 
 test "KeySet removes, re-inserts, and evicts oldest first" {

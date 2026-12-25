@@ -3,15 +3,16 @@
 //! AIL_* / RIB_* surface uses to enumerate and dispatch into plugins.
 
 const std = @import("std");
-// Hub import kept for the handle registry only: `load` never tracks, so a
-// test/current allocator here would mix registry storage allocators; the
-// hub wrapper keeps one allocator for every provider. All other needs are
-// leaves taken directly.
-const root = @import("../root.zig");
-const ma = @import("ma_c");
-const tsf = @import("tsf_c");
+// Leaf imports, not the root hub: this file needs only the logger, fs,
+// dynlib, math and handle-registry leaves, and root imports it back, so
+// the edge stays one-way (the limits.zig/speaker.zig pattern in root.zig;
+// the registry's own storage allocator is process-stable, see
+// utils/handle_registry.zig, so no caller allocator is mixed in).
+const handle_registry = @import("../utils/handle_registry.zig");
+const ceilings = @import("../utils/ceilings.zig");
 const log = @import("../utils/logger.zig").log;
 const fs_compat = @import("../utils/fs_compat.zig");
+const textkey = @import("../utils/textkey.zig");
 const DynLib = @import("../utils/dynlib.zig").DynLib;
 const io: std.Io = std.Io.Threaded.global_single_threaded.io();
 const mss_math = @import("../utils/mss_math.zig");
@@ -20,6 +21,18 @@ const testing = std.testing;
 pub const RIB_ENTRY_TYPE = enum(u32) {
     RIB_FUNCTION = 0,
     RIB_ATTRIBUTE = 1,
+};
+
+/// RIB_DATA_SUBTYPE (rib.cpp): how `RIB_type_string` formats a datum. The
+/// readonly flag (0x80000000) is stripped before the switch, so the closed
+/// set is the six values below; any other word takes the decimal arm.
+pub const RIB_DATA_SUBTYPE = enum(u32) {
+    RIB_DEC = 1,
+    RIB_HEX = 2,
+    RIB_FLOAT = 3,
+    RIB_PERCENT = 4,
+    RIB_BOOL = 5,
+    RIB_STRING = 6,
 };
 
 pub const RIB_INTERFACE_ENTRY = extern struct {
@@ -39,7 +52,25 @@ const max_interface_entries: i32 = 65536;
 /// The name pointer is the plugin's to point anywhere, so the read is bounded
 /// here. Real names ("ASI codec", "DLS provider", "Miles Sound System") are
 /// tens of bytes; MSS's own interface name field is a fixed-size buffer.
-const max_interface_name_bytes: usize = 1024;
+pub const max_interface_name_bytes: usize = 1024;
+
+/// Read a plugin-supplied C string with a bounded terminator search: the
+/// pointer is the plugin's to point anywhere, so one without a terminator
+/// in reach must not drive `std.mem.span` past the module's data. Null (no
+/// terminator within `max_bytes`) when unterminated; the caller refuses the
+/// registration instead of logging or storing a name read out of bounds.
+pub fn boundedPluginString(name: [*c]const u8, max_bytes: usize) ?[]const u8 {
+    // Scan byte-wise and never form a `max_bytes` extent slice: forming it
+    // lets the optimizer read the whole extent, past a short allocation
+    // whose terminator sits early (as boundedCString records). Null when
+    // no terminator is within the bound.
+    const bytes: [*]const u8 = name;
+    var n: usize = 0;
+    while (n < max_bytes) : (n += 1) {
+        if (bytes[n] == 0) return bytes[0..n];
+    }
+    return null;
+}
 
 /// Most interfaces one provider may hold. Registration appends a live
 /// interface freed only by unregister or provider teardown, so a plugin
@@ -54,7 +85,14 @@ pub const max_registered_interfaces: usize = 256;
 /// dedup on the key and never reach this count.
 pub const max_open_images: usize = 64;
 
-pub const RIB_alloc_provider_handle_ptr = *const fn (i32) callconv(.c) HPROVIDER;
+/// Most live bare providers from `Provider.init` (`RIB_alloc_provider_handle`,
+/// static loads). Loaded providers are already bounded by the tracked lists
+/// and the open-image registry; a bare handle is in neither, so an
+/// alloc-without-free loop must stop here. Real plugins hold one per load.
+const max_live_providers: usize = 8192;
+var live_providers: std.atomic.Value(usize) = .init(0);
+
+const RIB_alloc_provider_handle_ptr = *const fn (i32) callconv(.c) HPROVIDER;
 
 const RIB_register_interface_ptr = *const fn (HPROVIDER, [*c]const u8, i32, [*c]RIB_INTERFACE_ENTRY) callconv(.c) usize;
 
@@ -93,7 +131,13 @@ fn rib_alloc_provider_handle(module: i32) callconv(.c) HPROVIDER {
 fn rib_register_interface(provider_handle: HPROVIDER, name: [*c]const u8, entry_count: i32, entries: [*c]RIB_INTERFACE_ENTRY) callconv(.c) usize {
     if (provider_handle) |ptr| {
         const p: *Provider = @ptrCast(@alignCast(ptr));
-        const z_name = std.mem.span(name);
+        // The interface name is the plugin's pointer, like each entry name
+        // below: bound the terminator search so an unterminated name refuses
+        // the registration instead of reading past the module's data.
+        const z_name = boundedPluginString(name, max_interface_name_bytes) orelse {
+            log("rib_register_interface: interface name has no terminator within {d} bytes; the registration is refused\n", .{max_interface_name_bytes});
+            return 0;
+        };
         const iface = p.registerInterface(z_name, entry_count, entries) catch |err| {
             log("rib_register_interface: failed for '{s}': {any}\n", .{ z_name, err });
             // A handle would tell the plugin its entries are registered, and it
@@ -148,9 +192,17 @@ pub const Provider = struct {
     // and the pointer-width token a plugin passes to unregister; a u64 does
     // not fit that on a 32-bit target.
     next_handle: usize = 1,
+    // True when init claimed a live_providers slot, released in deinit.
+    // Loaded providers never claim: their lists bound them instead.
+    live_counted: bool = false,
 
     pub fn init(allocator: std.mem.Allocator) !*Provider {
         log("Provider.init called\n", .{});
+        if (!ceilings.claimSlot(&live_providers, max_live_providers)) {
+            log("Provider.init: refusing a handle: {d} bare providers are already live (the ceiling); free one before allocating another\n", .{max_live_providers});
+            return error.TooManyProviders;
+        }
+        errdefer ceilings.releaseSlot(&live_providers);
         const name = try allocator.dupeSentinel(u8, "unknown", 0);
         errdefer allocator.free(name);
         const self = try allocator.create(Provider);
@@ -161,8 +213,9 @@ pub const Provider = struct {
             .name = name,
             .allocator = allocator,
             .interfaces = .empty,
+            .live_counted = true,
         };
-        root.trackLiveHandle(.provider, @intFromPtr(self));
+        handle_registry.trackLiveHandle(.provider, @intFromPtr(self));
         return self;
     }
 
@@ -254,17 +307,18 @@ pub const Provider = struct {
 
         // As in init: without a live entry, a released record left at this
         // address by an earlier provider makes deinit a no-op.
-        root.trackLiveHandle(.provider, @intFromPtr(self));
+        handle_registry.trackLiveHandle(.provider, @intFromPtr(self));
         return self;
     }
 
     pub fn deinit(self: *Provider) void {
         // Claim by address first, touching no field, as Sample.deinit
         // does: a repeat release names freed memory.
-        if (!root.claimHandleRelease(.provider, @intFromPtr(self))) {
+        if (!handle_registry.claimHandleRelease(.provider, @intFromPtr(self))) {
             log("Provider.deinit: this handle has already been released; the release is ignored\n", .{});
             return;
         }
+        if (self.live_counted) ceilings.releaseSlot(&live_providers);
         // Leave the open-image registry first so a later open of the same
         // bytes is never answered with this provider. AIL_close_ASI_provider
         // has already dropped the last reference; this covers every other
@@ -311,11 +365,14 @@ pub const Provider = struct {
     /// Removes every interface registered under `name`, keeping the order of
     /// the rest. All duplicates go: a surviving copy would keep answering
     /// lookups after unregister, and a second unregister would change state.
+    /// Name identity is the folded key (textkey), as bank and event names:
+    /// a decomposed or differently cased spelling unregisters the same
+    /// interface registration spelled.
     pub fn unregisterInterface(self: *Provider, name: []const u8) void {
         var i: usize = 0;
         while (i < self.interfaces.items.len) {
             const iface = self.interfaces.items[i];
-            if (std.mem.eql(u8, iface.name, name)) {
+            if (textkey.eqlFolded(iface.name, name)) {
                 iface.deinit();
                 _ = self.interfaces.orderedRemove(i);
                 continue;
@@ -368,13 +425,12 @@ pub const Provider = struct {
                 // Bounded terminator search: an unterminated plugin name
                 // would read past the module's data. A name hitting the
                 // ceiling is reported and dropped, not truncated.
-                const bounded = entry_name[0..max_interface_name_bytes];
-                const term = std.mem.indexOfScalar(u8, bounded, 0) orelse {
+                const bounded = boundedPluginString(entry_name, max_interface_name_bytes) orelse {
                     log("Provider.registerInterface: '{s}' entry {d} of {d} has an unterminated name; the entry is dropped\n", .{ name, i, entry_count });
                     unnamed += 1;
                     continue;
                 };
-                try iface.add(bounded[0..term], entry.token, entryTypeFromWire(entry.entry_type), entry.subtype);
+                try iface.add(bounded, entry.token, entryTypeFromWire(entry.entry_type), entry.subtype);
             } else {
                 unnamed += 1;
             }
@@ -412,10 +468,10 @@ pub const Provider = struct {
     /// True when `a` and `b` name the same interface with the same entries
     /// in the same order; the dedup key `registerInterface` runs repeats on.
     fn interfacesEqual(a: *Interface, b: *Interface) bool {
-        if (!std.mem.eql(u8, a.name, b.name)) return false;
+        if (!textkey.eqlFolded(a.name, b.name)) return false;
         if (a.order.items.len != b.order.items.len) return false;
         for (a.order.items, b.order.items) |ea, eb| {
-            if (!std.mem.eql(u8, ea.name, eb.name)) return false;
+            if (!textkey.eqlFolded(ea.name, eb.name)) return false;
             if (ea.token != eb.token or ea.entry_type != eb.entry_type or ea.subtype != eb.subtype) return false;
         }
         return true;
@@ -474,22 +530,32 @@ pub const Provider = struct {
         self.image_key = key;
         self.image_refs = 1;
         g_image_providers.append(image_registry_alloc, self) catch {
-            // The open succeeded; untracked only means a later open of the
-            // same image loads a second copy. Log, don't fail.
+            // Roll back the claim: leaving key/refs set with no registry row
+            // makes releaseImage count down a reference nobody tracks (never
+            // the last one), so the caller never unloads or unlinks and the
+            // module + temp image leak. Untracked is the refusal above: the
+            // caller unloads this copy on close and a repeat open reloads.
+            self.image_key = null;
+            self.image_refs = 0;
             log("Provider.publishImage: cannot track the image provider; a repeated open of these bytes will load the module again\n", .{});
         };
         return self;
     }
 
     /// Drop one open of an in-memory image; true when it was the last (the
-    /// caller then unloads the module and deletes its temp image). A provider
-    /// with no image (file-loaded or never published) returns true at once,
-    /// and so does a repeat release after the last reference dropped
-    /// (`image_key` already cleared): there is no reference left to drop,
-    /// and claiming another last reference would unload and free again.
+    /// caller then unloads the module and deletes its temp image). A repeat
+    /// release after the last reference dropped is refused: the caller
+    /// `AIL_close_ASI_provider` would otherwise unload and free again.
+    /// `image_refs`/`image_key` alone cannot tell that repeat from the
+    /// first release of a never-published copy (both read 0/null), so the
+    /// handle registry's released set gates first, by address: `deinit`
+    /// claims the entry, and a repeat finds it there. A repeat after a
+    /// tracked last close also reads cleared here and keeps the old
+    /// unlink-again path, which finds no registry entry to remove.
     pub fn releaseImage(self: *Provider) bool {
         g_image_mutex.lockUncancelable(io);
         defer g_image_mutex.unlock(io);
+        if (handle_registry.isHandleReleased(.provider, @intFromPtr(self))) return false;
         if (self.image_refs == 0) return true;
         if (self.image_key == null) return true;
         if (self.image_refs > 1) {
@@ -532,9 +598,11 @@ pub const Interface = struct {
     /// `index`: hash-bucket order depends on rehash history, so identical runs
     /// could enumerate differently and a recorded run could not be replayed.
     order: std.ArrayListUnmanaged(InterfaceEntry) = .empty,
-    /// entry name -> index into `order`, for O(1) lookups by
-    /// RIB_request_interface_entry and AIL_ASI_provider_attribute. The token
-    /// lives only in `order`, so the two cannot disagree.
+    /// Folded entry name -> index into `order`, for O(1) lookups by
+    /// RIB_request_interface_entry and AIL_ASI_provider_attribute. Keys are
+    /// owned folded copies (textkey), so an NFD or differently cased probe
+    /// finds the NFC entry the registration spelled. The token lives only
+    /// in `order`, so the two cannot disagree.
     index: std.StringHashMapUnmanaged(usize) = .empty,
     allocator: std.mem.Allocator,
     /// What RIB_unregister_interface takes. Assigned by
@@ -557,12 +625,26 @@ pub const Interface = struct {
 
     /// Adds an entry. Re-registering a name replaces its token, type, and
     /// subtype in place, keeping the first registration's enumeration position.
+    /// Identity is the folded key, as every other name registry: an NFD or
+    /// differently cased re-registration replaces the same entry.
     pub fn add(self: *Interface, name: []const u8, token: usize, entry_type: RIB_ENTRY_TYPE, subtype: u32) !void {
-        if (self.index.get(name)) |existing| {
+        const key = textkey.allocFolded(self.allocator, name) catch |err| {
+            log("Interface.add: cannot copy the folded key for '{s}' ({any}); the entry is refused\n", .{ name, err });
+            return err;
+        };
+        defer self.allocator.free(key);
+        if (self.index.get(key)) |existing| {
             self.order.items[existing].token = token;
             self.order.items[existing].entry_type = entry_type;
             self.order.items[existing].subtype = subtype;
             return;
+        }
+        // The per-call ceiling in registerInterface bounds one call, not
+        // the total: re-registering this interface with fresh names must
+        // stop at the same bound instead of growing without limit.
+        if (self.order.items.len >= @as(usize, @intCast(max_interface_entries))) {
+            log("Interface.add: '{s}' already holds {d} entries (the ceiling); the registration is refused\n", .{ self.name, self.order.items.len });
+            return error.TooManyInterfaceEntries;
         }
         const duped = try self.allocator.dupeSentinel(u8, name, 0);
         errdefer self.allocator.free(duped);
@@ -573,23 +655,45 @@ pub const Interface = struct {
             .subtype = subtype,
         });
         errdefer _ = self.order.pop();
-        try self.index.put(self.allocator, duped, self.order.items.len - 1);
+        // The index owns a folded copy distinct from the enumeration name:
+        // enumeration hands the registered spelling to C callers, lookups
+        // fold the probe to the same key as the bank/event registries.
+        const owned_key = try self.allocator.dupe(u8, key);
+        errdefer self.allocator.free(owned_key);
+        try self.index.put(self.allocator, owned_key, self.order.items.len - 1);
+    }
+
+    // Fold `name` (stack scratch, else heap) and return the entry it
+    // indexes, or null on a miss. A failed fold logs and reads as a miss:
+    // without it a registered entry past the 128-byte scratch reads as
+    // absent under allocation pressure, indistinguishable from a name
+    // that was never registered, with nothing in the log either.
+    fn entryFor(self: *const Interface, name: []const u8, caller: []const u8) ?InterfaceEntry {
+        var buf: [128]u8 = undefined;
+        const key = textkey.writeFoldedIfFits(&buf, name) orelse {
+            const heap = textkey.allocFolded(self.allocator, name) catch |err| {
+                log("Interface.{s}: cannot fold lookup name '{s}' ({any}); the entry reads as not found\n", .{ caller, name, err });
+                return null;
+            };
+            defer self.allocator.free(heap);
+            const i = self.index.get(heap) orelse return null;
+            return self.order.items[i];
+        };
+        const i = self.index.get(key) orelse return null;
+        return self.order.items[i];
     }
 
     pub fn tokenFor(self: *const Interface, name: []const u8) ?usize {
-        const i = self.index.get(name) orelse return null;
-        return self.order.items[i].token;
+        return (self.entryFor(name, "tokenFor") orelse return null).token;
     }
 
     /// The token for `name` if registered as `want`, else null. A function and
     /// an attribute can share a name; a match of the wrong type is a miss.
     pub fn tokenForType(self: *const Interface, name: []const u8, want: RIB_ENTRY_TYPE) ?usize {
-        const i = self.index.get(name) orelse return null;
-        const entry = self.order.items[i];
+        const entry = self.entryFor(name, "tokenForType") orelse return null;
         if (entry.entry_type != want) return null;
         return entry.token;
     }
-
     /// The `i`th entry in registration order, or null past the end.
     pub fn entryAt(self: *const Interface, i: usize) ?InterfaceEntry {
         if (i >= self.order.items.len) return null;
@@ -599,6 +703,8 @@ pub const Interface = struct {
     pub fn deinit(self: *Interface) void {
         for (self.order.items) |entry| self.allocator.free(entry.name);
         self.order.deinit(self.allocator);
+        var key_it = self.index.keyIterator();
+        while (key_it.next()) |key| self.allocator.free(key.*);
         self.index.deinit(self.allocator);
         self.allocator.free(self.name);
         self.allocator.destroy(self);
@@ -677,6 +783,34 @@ test "load refuses a path whose final component is a symlink" {
     try std.testing.expectError(error.PathAlreadyExists, Provider.load(std.testing.allocator, planted));
 }
 
+test "init stops at the live-provider ceiling" {
+    const held = try testing.allocator.alloc(*Provider, max_live_providers);
+    defer testing.allocator.free(held);
+    var n: usize = 0;
+    while (n < max_live_providers) : (n += 1) held[n] = try Provider.init(testing.allocator);
+    try testing.expectError(error.TooManyProviders, Provider.init(testing.allocator));
+    held[0].deinit();
+    const again = try Provider.init(testing.allocator);
+    again.deinit();
+    for (held[1..]) |p| p.deinit();
+}
+
+test "boundedPluginString refuses an unterminated plugin string" {
+    // A plugin name with no terminator within the bound (the pointer is
+    // the plugin's to point anywhere) must refuse, not drive an unbounded
+    // span read past the module's data. A terminated name inside the bound
+    // still reads whole; one whose terminator sits at the bound refuses.
+    var unterminated: [64]u8 = undefined;
+    @memset(&unterminated, 'a');
+    const raw: [*c]const u8 = &unterminated;
+    try testing.expect(boundedPluginString(raw, 16) == null);
+    var terminated: [64]u8 = undefined;
+    @memset(&terminated, 'b');
+    terminated[3] = 0;
+    const hit = boundedPluginString(&terminated, 16).?;
+    try testing.expectEqualStrings("bbb", hit);
+}
+
 test "registerInterface stops at the interface ceiling" {
     // Registration appends a live interface freed only by unregister or
     // teardown, so a plugin registering distinct interfaces in a loop must
@@ -724,4 +858,12 @@ test "publishImage stops tracking distinct images at the ceiling" {
         prov.deinit();
     }
     try testing.expectEqual(@as(usize, 0), Provider.openImageCount());
+}
+
+test "publishImage append failure leaves provider untracked" {
+    const solo = try Provider.init(testing.allocator);
+    defer solo.deinit();
+    try testing.expect(solo.image_key == null);
+    try testing.expectEqual(@as(usize, 0), solo.image_refs);
+    try testing.expect(solo.releaseImage());
 }

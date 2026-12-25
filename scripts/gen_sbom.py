@@ -35,12 +35,13 @@ inventory fails `make lint` instead of publishing a stale one.
 import json
 import re
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from check_vendored import DEPS, nested_licenses, read_sums, readme_entries
-from gate_common import ROOT, gate_parser, main_guard
+from gate_common import ROOT, gate_parser, main_guard, rel_display
 
 PROG = "gen_sbom.py"
 SBOM = ROOT / "SBOM.cdx.json"
@@ -156,9 +157,31 @@ ACTION_LICENSES = {
     "softprops/action-gh-release": "MIT",
 }
 
-# Pinned system tools gating the release (no digest; Makefile vars).
-# git/gh are floors (>=) and python is a minor pin (3.12.x), recorded via
-# openmiles:version-constraint; objdump and zip are exact pins.
+# System tools the gates invoke by name and refuse at any other version
+# (Makefile OBJDUMP_VERSION/ZIP_VERSION/PYTHON_VERSION/GIT_MIN_VERSION/
+# TAR_MIN_VERSION/COREUTILS_MIN_VERSION).
+# Not downloaded like uv/shellcheck/zig, so no digest, but
+# the pin is part of the verification surface (objdump parses the shipped PE,
+# readelf asserts the ELF hardening, zip writes the shipped archive, python
+# runs every gate, git reads the history the release-version gate fails
+# closed on, tar extracts every hash-verified tarball, coreutils supplies
+# dd/od and sha256sum), so scanners must see which
+# versions gated the release. Licenses: binutils GPL-3.0-or-later, Info-ZIP
+# its own BSD-style terms, Python PSF-2.0, git GPL-2.0-only, GNU tar and
+# coreutils GPL-3.0-or-later.
+#
+# git, tar and coreutils are floors (>=) and python a
+# minor (PYTHON_VERSION, any 3.12.x); recorded as exact versions, a scanner
+# would match advisories for releases that never ran, so they carry an
+# openmiles:version-constraint property. objdump, readelf and zip are exact pins.
+# tar and coreutils floors bind GNU builds only: `make check-host-tools`
+# accepts BSD tar/dd/od beside them, and the constraint says so, so a
+# scanner does not read the GNU floor as a requirement on every host.
+# gh has no entry here: TARBALL_TOOLS already inventories the exact gh
+# release.yml installs (GH_VERSION, digest-verified). A second component
+# for the GH_MIN_VERSION floor would name a version that never ran (2.40.0
+# beside the installed 2.45.0) and a scanner would match advisories
+# against both.
 SYSTEM_TOOLS = (
     # name, version var, license id or name, external reference, constraint
     (
@@ -168,10 +191,30 @@ SYSTEM_TOOLS = (
         "https://www.gnu.org/software/binutils/",
         None,
     ),
+    (
+        "readelf",
+        "OBJDUMP_VERSION",
+        "GPL-3.0-or-later",
+        "https://www.gnu.org/software/binutils/",
+        None,
+    ),
     ("zip", "ZIP_VERSION", "Info-ZIP", "https://infozip.sourceforge.net/", None),
     ("python", "PYTHON_VERSION", "PSF-2.0", "https://www.python.org/", "3.12.x"),
     ("git", "GIT_MIN_VERSION", "GPL-2.0-only", "https://git-scm.com/", ">=2.43.0"),
-    ("gh", "GH_MIN_VERSION", "MIT", "https://cli.github.com/", ">=2.40.0"),
+    (
+        "tar",
+        "TAR_MIN_VERSION",
+        "GPL-3.0-or-later",
+        "https://www.gnu.org/software/tar/",
+        ">=1.35 (GNU) or BSD tar",
+    ),
+    (
+        "coreutils",
+        "COREUTILS_MIN_VERSION",
+        "GPL-3.0-or-later",
+        "https://www.gnu.org/software/coreutils/",
+        ">=9.4 (GNU) or BSD dd/od",
+    ),
 )
 
 # A `uses:` line naming owner/repo@<40-hex> with a trailing "# vX.Y.Z" tag
@@ -185,7 +228,7 @@ ACTION_RE = re.compile(
 USES_RE = re.compile(r"^\s*-?\s*uses:\s*(\S+)", re.MULTILINE)
 
 
-def pip_records(text):
+def pip_records(text: str) -> Iterator[tuple[int, str]]:
     """Yield (lineno, logical record) for every non-comment line in the file.
 
     A trailing backslash continues a record (pip's hash list under one pin).
@@ -217,7 +260,7 @@ def pip_records(text):
         yield start, pending
 
 
-def spdx_ids(declared, where):
+def spdx_ids(declared: str, where: str) -> list[str]:
     """Return the SPDX ids in a license field, or fail naming the field.
 
     A dual grant keeps every SPDX id it lists, so a consumer can pick. A
@@ -239,7 +282,7 @@ def spdx_ids(declared, where):
     return ids
 
 
-def check_redistributable(ids, where):
+def check_redistributable(ids: list[str], where: str) -> None:
     """Fail unless every grant is one the project can redistribute under PROJECT_LICENSE.
 
     spdx_ids only checks the id resolves; this checks it can be passed on. A
@@ -255,7 +298,7 @@ def check_redistributable(ids, where):
             )
 
 
-def vendored_components(sums):
+def vendored_components(sums: dict[str, str]) -> list[dict[str, object]]:
     """One CycloneDX component per third-party header in deps/, README order.
 
     First-party files (tsf_tml.h, windows_stub.h) are not components; their
@@ -277,16 +320,28 @@ def vendored_components(sums):
         version = entry.version.removeprefix("v")
         licenses = spdx_ids(entry.license, f"{name} license")
         check_redistributable(licenses, f"{DEPS.name}/{name}")
+        # A github purl keys the component to its upstream repository, which
+        # is what GHSA/OSV match on; pkg:generic names no repository a
+        # scanner can look up. The owner/repo come from the recorded Source
+        # (check_vendored.py already restricts it to an approved host/repo),
+        # so a non-GitHub source fails here rather than losing its namespace.
+        source_match = re.fullmatch(r"https://github\.com/([^/]+)/([^/]+)/?", entry.source)
+        if source_match is None:
+            sys.exit(
+                f"error: {DEPS.name}/{name}: source {entry.source!r} names no "
+                "github.com owner/repo for the component purl"
+            )
+        purl = f"pkg:github/{source_match.group(1)}/{source_match.group(2)}@{version}"
         components.append(
             {
                 "type": "library",
-                "bom-ref": f"pkg:generic/{entry.package}@{version}",
+                "bom-ref": purl,
                 # Upstream name: CVE databases know "TinyMidiLoader", not "tml.h".
                 "name": entry.package,
                 "version": version,
                 "scope": "required",
                 "description": entry.purpose,
-                "purl": f"pkg:generic/{entry.package}@{version}",
+                "purl": purl,
                 "licenses": [{"license": {"id": i}} for i in licenses],
                 "hashes": [{"alg": "SHA-256", "content": sums[name]}],
                 "externalReferences": [
@@ -304,14 +359,16 @@ def vendored_components(sums):
     return components
 
 
-def pip_components_from(path, licenses, label):
+def pip_components_from(
+    path: Path, licenses: dict[str, str], label: str
+) -> list[dict[str, object]]:
     """One component per exactly pinned, hash-pinned package in one file."""
     components = []
     for lineno, line in pip_records(path.read_text(encoding="utf-8")):
         match = PIP_PIN_RE.match(line)
         if not match:
             sys.exit(
-                f"{path.relative_to(ROOT)}:{lineno}: {line!r} is not an exact == pin "
+                f"{rel_display(path)}:{lineno}: {line!r} is not an exact == pin "
                 f"carrying at least one --hash=sha256"
             )
         name, version, hashes = match.groups()
@@ -320,7 +377,7 @@ def pip_components_from(path, licenses, label):
             sys.exit(f"error: {name} has no license for {label}; check it before recording it")
         digests = PIP_HASH_RE.findall(hashes)
         if len(set(digests)) != len(digests):
-            sys.exit(f"{path.relative_to(ROOT)}:{lineno}: {name} repeats a digest")
+            sys.exit(f"{rel_display(path)}:{lineno}: {name} repeats a digest")
         components.append(
             {
                 "type": "library",
@@ -342,18 +399,18 @@ def pip_components_from(path, licenses, label):
             }
         )
     if not components:
-        sys.exit(f"error: {path.relative_to(ROOT)} declares no package")
+        sys.exit(f"error: {rel_display(path)} declares no package")
     return components
 
 
-def pip_components():
+def pip_components() -> list[dict[str, object]]:
     """One component per exactly pinned, hash-pinned package in both files."""
     return pip_components_from(REQUIREMENTS, PIP_LICENSES, "PIP_LICENSES") + pip_components_from(
         TOOLS_REQUIREMENTS, TOOL_LICENSES, "TOOL_LICENSES"
     )
 
 
-def action_components():
+def action_components() -> list[dict[str, object]]:
     """One component per distinct SHA-pinned GitHub Action in the workflows.
 
     Actions run at release time (one publishes it), so they are supply-chain
@@ -372,7 +429,7 @@ def action_components():
         for raw in USES_RE.findall(text):
             if not any(raw == f"{p}@{s}" for p, s, _ in pinned):
                 sys.exit(
-                    f"error: {path.relative_to(ROOT)}: action {raw!r} is not pinned to a "
+                    f"error: {rel_display(path)}: action {raw!r} is not pinned to a "
                     f"40-hex SHA with a '# vX.Y.Z' tag comment"
                 )
         for name, sha, version in pinned:
@@ -383,7 +440,7 @@ def action_components():
                     f"{prior[0]} ({prior[1]}) vs {sha} ({version})"
                 )
     if not found:
-        sys.exit(f"error: no pinned GitHub Action in {WORKFLOWS.relative_to(ROOT)}")
+        sys.exit(f"error: no pinned GitHub Action in {rel_display(WORKFLOWS)}")
     components = []
     for name in sorted(found):
         sha, version = found[name]
@@ -450,7 +507,8 @@ TARBALL_TOOLS = (
 )
 
 
-def makefile_pins():
+def makefile_pins() -> dict[str, str]:
+    """Read every Makefile version and digest pin by name."""
     text = MAKEFILE.read_text(encoding="utf-8")
     pins = {}
     for name in (
@@ -467,6 +525,8 @@ def makefile_pins():
         "PYTHON_VERSION",
         "GIT_MIN_VERSION",
         "GH_MIN_VERSION",
+        "TAR_MIN_VERSION",
+        "COREUTILS_MIN_VERSION",
     ):
         m = re.search(rf"^{name} := (\S+)\s*$", text, re.MULTILINE)
         if not m:
@@ -475,7 +535,7 @@ def makefile_pins():
     return pins
 
 
-def tarball_components():
+def tarball_components() -> list[dict[str, object]]:
     """One component per bare-tarball tool, with the digest CI verifies."""
     pins = makefile_pins()
     components = []
@@ -501,13 +561,15 @@ def tarball_components():
     return components
 
 
-def system_tool_components():
+def system_tool_components() -> list[dict[str, object]]:
     """One component per version-pinned system tool, with no digest.
 
     objdump, zip and the Python interpreter (pinned to a minor) come from
     the host image, not a verified download, so there is no hash; the
     Makefile version pin is the integrity gate (release.yml and
-    package_release.sh refuse any other version). Recorded so scanners see
+    package_release.sh refuse any other version). tar and coreutils carry
+    GNU floors beside accepted BSD builds, so their constraint names both.
+    Recorded so scanners see
     the gated versions, flagged not shipped like the tarball tools.
     """
     pins = makefile_pins()
@@ -542,17 +604,18 @@ def system_tool_components():
     return components
 
 
-def project_version():
+def project_version() -> str:
+    """Read the project version from build.zig.zon."""
     match = ZON_VERSION_RE.search(ZON.read_text(encoding="utf-8"))
     if not match:
-        sys.exit(f"error: no .version in {ZON.relative_to(ROOT)}")
+        sys.exit(f"error: no .version in {rel_display(ZON)}")
     return match.group(1)
 
 
 ZON_ZIG_VERSION_RE = re.compile(r'^\s*\.minimum_zig_version\s*=\s*"([^"]*)"', re.MULTILINE)
 
 
-def zig_component():
+def zig_component() -> dict[str, object]:
     """One component for the pinned Zig toolchain, with the CI digests.
 
     The version is the build.zig.zon pin every workflow reads; the digests
@@ -561,7 +624,7 @@ def zig_component():
     """
     match = ZON_ZIG_VERSION_RE.search(ZON.read_text(encoding="utf-8"))
     if not match:
-        sys.exit(f"error: no .minimum_zig_version in {ZON.relative_to(ROOT)}")
+        sys.exit(f"error: no .minimum_zig_version in {rel_display(ZON)}")
     version = match.group(1)
     pins = makefile_pins()
     hashes = []
@@ -593,15 +656,31 @@ def zig_component():
 # Only edges the manifests declare are recorded; the rest are leaves.
 DEPENDS_ON = {
     "yamllint": ("pyyaml", "pathspec"),
-    "miniaudio": ("dr_wav", "dr_flac", "dr_mp3"),
+    "miniaudio": ("dr_wav", "dr_flac", "dr_mp3", "c89atomic"),
 }
 
 
-# Third-party code nested in deps/miniaudio.h (ma_dr_* sections; stb_vorbis
-# is compiled out). Versions are read from header macros; license from the
-# file-tail grant (nested_licenses, checked against GPL_COMPATIBLE). Records
-# the parent SHA-256 via openmiles:hash-of.
-# (name, version macro prefix, upstream url, purpose)
+# Third-party code nested in deps/miniaudio.h: dr_wav / dr_flac / dr_mp3 as
+# renamed ma_dr_* sections, each stating its version triple in macros, and
+# c89atomic as the ma_atomic_* section between its begin/end markers, which
+# states no version macros at all; the
+# sections carry no license banner, so their grant is the file-tail grant
+# (Public Domain / MIT-0) nested_licenses() reads from the bytes, checked
+# against GPL_COMPATIBLE like a top-level header's. The header digest in
+# deps/SHA256SUMS pins their bytes. miniaudio's
+# decoder backends reach them, so they are in the DLL. The stb_vorbis wrapper
+# is compiled out (no STB_VORBIS_INCLUDE_STB_VORBIS_H in build.zig or
+# c_impl.c), so no vorbis component. Versions come from the header's macros
+# (fail if absent), so a header swap cannot leave a superseded release named.
+# The parent digest carries integrity; there is no per-part digest.
+# Nested components record that same parent digest: a scanner matching a
+# dr_* CVE needs a hash to pin, and copying the parent SHA-256 (labeled
+# via openmiles:hash-of) is honest where inventing a per-part digest is not.
+#
+# (name, version macro prefix, upstream url, purpose). The license is read
+# from the header bytes (nested_licenses), not typed here: a tuple entry
+# naming a grant the bytes no longer state would inventory a license the
+# shipped code does not carry.
 NESTED_IN_MINIAUDIO = (
     (
         "dr_wav",
@@ -621,11 +700,88 @@ NESTED_IN_MINIAUDIO = (
         "https://github.com/mackron/dr_libs",
         "Bundled MP3 decoder inside miniaudio.h",
     ),
+    (
+        "c89atomic",
+        "",
+        "https://github.com/mackron/c89atomic",
+        "Bundled atomics header inside miniaudio.h",
+    ),
 )
 
 
-def nested_components():
-    """One component per dr_* decoder bundled inside deps/miniaudio.h."""
+def nested_version(text: str, prefix: str, name: str) -> str | None:
+    """Return the version triple `prefix`'s macros state, or None if unversioned."""
+    if not prefix:
+        # c89atomic states no version macros: its begin/end markers are the
+        # sections's only stated extent, so inventory it unversioned under
+        # the parent digest rather than fail on a triple it never carries.
+        if "/* c89atomic.h begin */" not in text:
+            sys.exit(
+                "error: deps/miniaudio.h states no c89atomic begin marker; "
+                "cannot inventory bundled c89atomic"
+            )
+        return None
+    parts = []
+    for suffix in ("MAJOR", "MINOR", "REVISION"):
+        m = re.search(rf"^#define\s+{prefix}_VERSION_{suffix}\s+(\d+)\s*$", text, re.MULTILINE)
+        if m is None:
+            sys.exit(
+                f"error: deps/miniaudio.h states no {prefix}_VERSION_{suffix}; "
+                f"cannot inventory bundled {name}"
+            )
+        parts.append(m.group(1))
+    return ".".join(parts)
+
+
+def nested_component(
+    text: str,
+    entry: tuple[str, str, str, str],
+    hashes: list[dict[str, str]],
+    licenses: list[str],
+) -> dict[str, object]:
+    """Build the one component for a bundled section of miniaudio.h."""
+    name, prefix, url, purpose = entry
+    version = nested_version(text, prefix, name)
+    # Same github keying as vendored_components: the nested url names
+    # the upstream repository. c89atomic states no version, so it gets
+    # a versionless purl and no version field instead of a fabricated
+    # "@unknown" a scanner would read as a release.
+    nested_match = re.fullmatch(r"https://github\.com/([^/]+)/([^/]+)/?", url)
+    if nested_match is None:
+        sys.exit(f"error: {name}: nested url {url!r} names no github.com owner/repo")
+    purl = f"pkg:github/{nested_match.group(1)}/{nested_match.group(2)}"
+    if version is not None:
+        purl += f"@{version}"
+    component: dict[str, object] = {
+        "type": "library",
+        "bom-ref": purl,
+        "name": name,
+        "scope": "required",
+        "description": purpose,
+        "purl": purl,
+        "licenses": [{"license": {"id": i}} for i in licenses],
+        "hashes": hashes,
+        "externalReferences": [{"type": "website", "url": url}],
+        "properties": [
+            {"name": "openmiles:file", "value": f"{DEPS.name}/miniaudio.h"},
+            {"name": "openmiles:hash-of", "value": f"{DEPS.name}/miniaudio.h"},
+            {"name": "openmiles:shipped-in-release", "value": "true"},
+        ],
+    }
+    if version is not None:
+        # Rebuilt below the literal so the versioned components keep
+        # the field order they shipped with (version after name).
+        ordered: dict[str, object] = {}
+        for key, value in component.items():
+            ordered[key] = value
+            if key == "name":
+                ordered["version"] = version
+        component = ordered
+    return component
+
+
+def nested_components() -> list[dict[str, object]]:
+    """One component per bundled section inside deps/miniaudio.h."""
     text = (DEPS / "miniaudio.h").read_text(encoding="utf-8", errors="replace")
     recorded, _malformed = read_sums()
     parent_digest = recorded.get("miniaudio.h")
@@ -642,49 +798,18 @@ def nested_components():
             "cannot inventory bundled dr_* decoders"
         )
     check_redistributable(licenses, "deps/miniaudio.h bundled dr_*")
-    components = []
-    for name, prefix, url, purpose in NESTED_IN_MINIAUDIO:
-        parts = []
-        for suffix in ("MAJOR", "MINOR", "REVISION"):
-            m = re.search(rf"^#define\s+{prefix}_VERSION_{suffix}\s+(\d+)\s*$", text, re.MULTILINE)
-            if m is None:
-                sys.exit(
-                    f"error: deps/miniaudio.h states no {prefix}_VERSION_{suffix}; "
-                    f"cannot inventory bundled {name}"
-                )
-            parts.append(m.group(1))
-        version = ".".join(parts)
-        components.append(
-            {
-                "type": "library",
-                "bom-ref": f"pkg:generic/{name}@{version}",
-                "name": name,
-                "version": version,
-                "scope": "required",
-                "description": purpose,
-                "purl": f"pkg:generic/{name}@{version}",
-                "licenses": [{"license": {"id": i}} for i in licenses],
-                "hashes": hashes,
-                "externalReferences": [{"type": "website", "url": url}],
-                "properties": [
-                    {"name": "openmiles:file", "value": f"{DEPS.name}/miniaudio.h"},
-                    {"name": "openmiles:hash-of", "value": f"{DEPS.name}/miniaudio.h"},
-                    {"name": "openmiles:shipped-in-release", "value": "true"},
-                ],
-            }
-        )
-    return components
+    return [nested_component(text, entry, hashes, licenses) for entry in NESTED_IN_MINIAUDIO]
 
 
-def dependency_graph(root_ref, components):
-    """The CycloneDX `dependencies` array: the root, then every component.
+def dependency_graph(root_ref: str, components: list[dict[str, object]]) -> list[dict[str, object]]:
+    """Build the CycloneDX `dependencies` array: the root, then every component.
 
     Depth-first order is the fixed component registration order, so bytes are
     stable. An edge to a component not in the inventory fails here.
     """
     by_name = {}
     for component in components:
-        by_name.setdefault(component["name"].lower(), []).append(component["bom-ref"])
+        by_name.setdefault(component["name"].casefold(), []).append(component["bom-ref"])
     shipped = [
         c["bom-ref"]
         for c in components
@@ -696,7 +821,7 @@ def dependency_graph(root_ref, components):
     graph = [{"ref": root_ref, "dependsOn": shipped}]
     for component in components:
         depends = []
-        for target in DEPENDS_ON.get(component["name"].lower(), ()):
+        for target in DEPENDS_ON.get(component["name"].casefold(), ()):
             refs = by_name.get(target)
             if not refs:
                 sys.exit(f"error: {component['name']} depends on {target}, which no manifest pins")
@@ -705,11 +830,11 @@ def dependency_graph(root_ref, components):
     return graph
 
 
-def document():
-    """The CycloneDX document, in a fixed key order so the bytes are stable."""
+def document() -> dict[str, object]:
+    """Build the CycloneDX document, in a fixed key order so bytes are stable."""
     version = project_version()
     if PROJECT_LICENSE_BANNER not in LICENSE.read_text(encoding="utf-8"):
-        sys.exit(f"error: {LICENSE.relative_to(ROOT)} is not the license {PROJECT_LICENSE} names")
+        sys.exit(f"error: {rel_display(LICENSE)} is not the license {PROJECT_LICENSE} names")
     # read_sums returns (recorded, malformed); check_vendored.py reports the
     # malformed lines.
     recorded, _ = read_sums()
@@ -742,7 +867,8 @@ def document():
     }
 
 
-def main():
+def main() -> int:
+    """Write the SBOM, or with --check fail unless the committed copy matches."""
     parser = gate_parser(
         PROG,
         "Exit status: 0 SBOM written or current, 1 out of date, 2 bad invocation.",
@@ -761,21 +887,21 @@ def main():
     text = json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
     if args.check:
         if not SBOM.exists():
-            print(f"{SBOM.relative_to(ROOT)} MISSING  run scripts/gen_sbom.py", file=sys.stderr)
+            print(f"{rel_display(SBOM)} MISSING  run scripts/gen_sbom.py", file=sys.stderr)
             return 1
         if SBOM.read_bytes().decode("utf-8") != text:
             print(
-                f"{SBOM.relative_to(ROOT)} STALE  does not match the tree; run scripts/gen_sbom.py",
+                f"{rel_display(SBOM)} STALE  does not match the tree; run scripts/gen_sbom.py",
                 file=sys.stderr,
             )
             return 1
-        print(f"{SBOM.relative_to(ROOT)} matches the tree")
+        print(f"{rel_display(SBOM)} matches the tree")
         return 0
 
     # Bytes, not write_text: on Windows CRLF would read as a diff to the next
     # run's comparison and to git.
     SBOM.write_bytes(text.encode("utf-8"))
-    print(f"wrote {SBOM.relative_to(ROOT)} ({len(doc['components'])} components)")
+    print(f"wrote {rel_display(SBOM)} ({len(doc['components'])} components)")
     return 0
 
 

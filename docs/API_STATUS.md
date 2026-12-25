@@ -44,7 +44,7 @@ The authoritative export list in `src/main.zig` uses each entry's
 | `AIL_us_count` | 🟢 Implemented | |
 | `AIL_debug_printf` | ⚪ Stub | Discards its arguments in every build; debug logging goes through the Zig logger |
 | `AIL_sprintf` | 🟢 Implemented | |
-| `AIL_get_DirectSound_info` | ⚪ Stub | No-op; zeroes both out-params. DirectSound not used |
+| `AIL_get_DirectSound_info` | ⚪ Stub | No-op; nulls both out-params. DirectSound not used |
 | `AIL_set_DirectSound_HWND` | ⚪ Stub | No-op; DirectSound not used |
 | `AIL_digital_CPU_percent` | 🟡 Partial | Estimated from active sound count vs nominal 32-voice budget |
 | `AIL_background_CPU_percent` | 🟡 Partial | Same estimate over the primary digital driver; 0 when none is open |
@@ -61,10 +61,10 @@ The authoritative export list in `src/main.zig` uses each entry's
 | `AIL_set_file_async_callbacks` | 🟢 Implemented | |
 | `AIL_startup` | 🟢 Implemented | Registers the built-in ASI interface under both `"ASI codec"` and `"ASI stream"` and scans for external plugins |
 | `AIL_shutdown` | 🟢 Implemented | Tears down digital and MIDI drivers |
-| `AIL_set_redist_directory` | 🟢 Implemented | Stores path (MAX_PATH limit: 260 UTF-16 units, 780 bytes of UTF-8; a longer one is refused, reported on stderr, and leaves the previous directory in place) and triggers provider scanning on existing drivers |
+| `AIL_set_redist_directory` | 🟢 Implemented | Stores path (at most 259 UTF-16 units and 779 bytes of UTF-8; a longer one is refused, reported on stderr, and leaves the previous directory in place) and triggers provider scanning on existing drivers |
 | `AIL_last_error` | 🟢 Implemented | Returns last error set by API calls; empty string when none |
-| `AIL_get_preference` | 🟢 Implemented | A number past the 512-slot table returns 0 and is logged |
-| `AIL_set_preference` | 🟢 Implemented | A number past the 512-slot table is dropped, logged, and returns 0 |
+| `AIL_get_preference` | 🟢 Implemented | A number past that era's N_PREFS table (46 pre-9.0, 40 at 9.x) returns 0 and is logged |
+| `AIL_set_preference` | 🟢 Implemented | A number past that era's N_PREFS table is dropped, logged, and returns 0 |
 | `AIL_serve` | 🟢 Implemented | Mixes on miniaudio's own audio thread; the call itself advances the sources that asked for automatic 3D dead reckoning by the time since the previous serve |
 
 ## RIB / ASI Plugin System
@@ -122,7 +122,7 @@ The authoritative export list in `src/main.zig` uses each entry's
 | `AIL_compress_ADPCM` | 🟢 Implemented | |
 | `AIL_decompress_ADPCM` | 🟢 Implemented | |
 | `AIL_load_sample_buffer` | 🟢 Implemented | True double-buffered streaming: with a format set via `AIL_set_sample_type`, feeds the buffer (zero-copy) into a custom `ma_data_source` that ping-pongs the two app buffers. A slot that still holds an unsubmitted buffer is refused: -1 with the reason in `AIL_last_error`, and no SOB |
-| `AIL_minimum_sample_buffer_size` | ⚪ Stub | Ignores `rate`/`format`, returns a constant 2048 for a live driver (0 for null); the SDK formula needs driver values miniaudio does not expose |
+| `AIL_minimum_sample_buffer_size` | 🟡 Partial | Scales with `rate`/`format` (about 46 ms of audio, floored at 2048 bytes; 0 for null); a zero or negative rate uses the driver's rate. miniaudio does not expose a hardware buffer, so the SDK's exact hardware-derived size is approximated |
 | `AIL_register_EOB_callback` | 🟢 Implemented | |
 | `AIL_register_SOB_callback` | 🟢 Implemented | |
 | `AIL_sample_buffer_info` | 🟢 Implemented | Returns pos/len of both stream buffers (matches MSS `pos0/len0/pos1/len1` signature) |
@@ -151,7 +151,7 @@ The authoritative export list in `src/main.zig` uses each entry's
 | `AIL_sample_volume` | 🟢 Implemented | Returns current volume as 0-127 |
 | `AIL_sample_pan` | 🟢 Implemented | Returns current pan as 0-127 |
 | `AIL_sample_playback_rate` | 🟢 Implemented | Returns the set rate, else the loaded file's native rate, else the 11025 init default (per `original_playback_rate`); 0 on null |
-| `AIL_set_sample_volume` | 🟢 Implemented | Cubic perceptual curve (0-127 → ~60dB range) matching original MSS attenuation |
+| `AIL_set_sample_volume` | 🟢 Implemented | Perceptual `(v/127)^(10/6)` curve (0-127, ~60 dB range, matching original MSS attenuation); linear `v/127` before MSS 6.5 |
 | `AIL_set_sample_pan` | 🟢 Implemented | |
 | `AIL_set_sample_volume_pan` | 🟢 Implemented | Sets both volume and pan; stores them verbatim for the F32 getter (no clamp), so `AIL_sample_volume_pan` round-trips out-of-range values like the SDK |
 | `AIL_set_sample_low_pass_cut_off` / `AIL_sample_low_pass_cut_off` | 🟢 Implemented | Normalized 0..1 cutoff (1.0 = open) drives a per-sample built-in LPF node and forwards to an attached filter; composes with reverb/bus routing (see `AIL_set_stream_low_pass_cut_off`) |
@@ -186,6 +186,9 @@ The authoritative export list in `src/main.zig` uses each entry's
 | `AIL_start_stream` | 🟢 Implemented | |
 | `AIL_pause_stream` | 🟢 Implemented | |
 | `AIL_set_stream_volume` | 🟢 Implemented | |
+| `AIL_set_stream_volume_pan` / `AIL_stream_volume_pan` | 🟢 Implemented | Combined F32 volume/pan (6.5-6.6 only); stores verbatim for the getter, like the sample form |
+| `AIL_set_stream_volume_levels` / `AIL_stream_volume_levels` | 🟢 Implemented | Verbatim left/right levels (6.5-6.6 only) |
+| `AIL_set_stream_reverb_levels` / `AIL_stream_reverb_levels` | 🟢 Implemented | Dry/wet reverb levels, stored independently (6.5-6.6 only) |
 | `AIL_set_stream_pan` | 🟢 Implemented | |
 | `AIL_set_stream_playback_rate` | 🟢 Implemented | |
 | `AIL_set_stream_loop_count` | 🟢 Implemented | Same mechanism as sample loop count |
@@ -403,7 +406,7 @@ The authoritative export list in `src/main.zig` uses each entry's
 |----------|--------|-------|
 | `AIL_redbook_open` / `AIL_redbook_open_drive` | 🟢 Implemented | Creates emulated Redbook handle |
 | `AIL_redbook_close` | 🟢 Implemented | Frees handle |
-| `AIL_redbook_play` | 🟢 Implemented | Tracks play state (start/end track); no actual audio (no CD) |
+| `AIL_redbook_play` | 🟢 Implemented | Takes millisecond offsets (`start_ms`/`end_ms`), not track numbers; tracks play state, no actual audio (no CD) |
 | `AIL_redbook_stop` | 🟢 Implemented | |
 | `AIL_redbook_pause` | 🟢 Implemented | Pauses and remembers position |
 | `AIL_redbook_resume` | 🟢 Implemented | Resumes from paused position |
@@ -474,6 +477,7 @@ The authoritative export list in `src/main.zig` uses each entry's
 | `AIL_sound_asset_filename` | 🟢 Implemented | Formats `*<bank><sound>` path and returns the sound's DataLen. Exported for v8 only (`src/main.zig` gates it ver 80..80); no v9 target carries the name, so a v9 build does not export it |
 | `AIL_sound_asset_info` | 🟢 Implemented | Fills `MILESBANKSOUNDINFO` from the `Sound` struct (v9 export) |
 | `MilesEnqueueEvent*` / `MilesEnqueueEventByName` / `MilesStartSoundInstance` | 🟢 Implemented | Parse the event bytecode and create tracked sound instances per start_sound step (durations resolved via the bank container) |
+| `AIL_enqueue_event_*` / `AIL_event_system_command_queue_remaining` | 🟡 Partial | Builders accumulate per-token context and user buffer and apply variable settings; `AIL_enqueue_event_end_named` enqueues the named event (root system when no context was set) and returns its queued id. Selection/filter/position/velocity are accepted and do not gate playback |
 | `Miles*SoundInstances` (Enumerate/Stop/Pause/Resume) | 🟢 Implemented | Full instance lifecycle (PENDING→PLAYING→COMPLETE, duration-driven) with status-bitmask + label-query (token/glob) filtering and per-label concurrent caps |
 | `MilesBegin/CompleteEventQueueProcessing` / `MilesClearEventQueue` | 🟢 Implemented | Process-cycle state transitions and reaping |
 | `MilesGetEventLength` | 🟢 Implemented | `Container_GetEvent` → first start_sound → `Container_GetSound.DurationMs` |
@@ -498,16 +502,12 @@ Verified end-to-end with **Europa 1400 Gold: The Guild** (TL edition) under Wine
 - Build: `zig build -Dtarget=x86-windows -Doptimize=ReleaseFast`
 
 ## Toolchain notes (2026-05-29, Zig 0.16; current toolchain Zig 0.17.1)
-- **Zig 0.16 port (now 0.17.1, `build.zig.zon`)** restored RIB/ASI plugin
-  loading. Because `std.DynLib` dropped its Windows backend,
-  `src/utils/dynlib.zig` uses `LoadLibraryA`/`GetProcAddress`/`FreeLibrary` on
-  Windows and `std.DynLib` elsewhere.
-- **Builds & tests:** `x86-windows` ReleaseFast and native `libmss32.so` build
-  cleanly. Native suite runs 735 declared unit tests (729 passed, 6 skipped on
-  this host; `make check-tests-collected` checks collection) plus a multi-seed
-  fuzz harness across input-taking exports. On glibc hosts `build.zig` retargets
-  native test executables to musl to avoid gcc `crt1.o` `.sframe` linker errors
-  (library unaffected).
+- The Zig 0.16 port (now 0.17.1, see `build.zig.zon`) restored RIB/ASI
+  loading of original MSS `.asi`/`.m3d`/`.flt` plugin DLLs.
+  `std.DynLib` dropped its Windows backend (`@compileError` in the
+  inner-type switch's `else` branch). `src/utils/dynlib.zig` uses
+  `LoadLibraryA`/`GetProcAddress`/`FreeLibrary` on Windows and delegates
+  to `std.DynLib` elsewhere.
 
 ## Export-ABI parity (2026-05-31)
 Every swept `-Dmss-version` build diffs to **zero missing exports** against its

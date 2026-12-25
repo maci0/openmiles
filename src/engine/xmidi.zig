@@ -368,23 +368,21 @@ fn evntDataToSmf(allocator: std.mem.Allocator, evnt: []const u8) ![]u8 {
     }
     try track.appendSlice(allocator, &[_]u8{ 0x00, 0xFF, 0x2F, 0x00 }); // End of Track
 
-    // Assemble final SMF, exact size known: 14 (MThd) + 8 (MTrk header) + track data
-    var smf: std.ArrayListUnmanaged(u8) = .empty;
-    try smf.ensureTotalCapacity(allocator, 22 + track.items.len);
-    errdefer smf.deinit(allocator); // toOwnedSlice takes over on success only
-    try smf.appendSlice(allocator, "MThd");
-    try smf.appendSlice(allocator, &[_]u8{ 0x00, 0x00, 0x00, 0x06 }); // chunk size = 6
-    try smf.appendSlice(allocator, &[_]u8{ 0x00, 0x00 }); // format 0
-    try smf.appendSlice(allocator, &[_]u8{ 0x00, 0x01 }); // 1 track
-    try smf.appendSlice(allocator, &[_]u8{ 0x00, 0x78 }); // PPQ = 120
-
-    try smf.appendSlice(allocator, "MTrk");
-    var tlen_buf: [4]u8 = undefined;
-    std.mem.writeInt(u32, &tlen_buf, @intCast(track.items.len), .big);
-    try smf.appendSlice(allocator, &tlen_buf);
-    try smf.appendSlice(allocator, track.items);
-
-    return smf.toOwnedSlice(allocator);
+    // Assemble final SMF, exact size known: 14 (MThd) + 8 (MTrk header) + track data.
+    // Allocate once and fill by offset: the list form reserved exactly, then
+    // appended 9 slices (each checked) and copied the whole track a second
+    // time out of its own allocation.
+    const smf = try allocator.alloc(u8, 22 + track.items.len);
+    errdefer allocator.free(smf);
+    @memcpy(smf[0..4], "MThd");
+    std.mem.writeInt(u32, smf[4..8], 6, .big);
+    std.mem.writeInt(u16, smf[8..10], 0, .big);
+    std.mem.writeInt(u16, smf[10..12], 1, .big);
+    std.mem.writeInt(u16, smf[12..14], 120, .big);
+    @memcpy(smf[14..18], "MTrk");
+    std.mem.writeInt(u32, smf[18..22], @intCast(track.items.len), .big);
+    @memcpy(smf[22..], track.items);
+    return smf;
 }
 
 pub fn xmidiToSmf(allocator: std.mem.Allocator, data: []const u8, seq_num: usize) ![]u8 {

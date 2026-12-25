@@ -5,8 +5,12 @@
 //! `mss.h` signatures. The `src/main.zig` table gates them at `.ver = 70`
 //! for the selected `-Dmss-version`.
 //!
-//! Output-filter providers and pipeline-stage processors lack engine
-//! equivalents. Stubs return safe defaults so v7 titles link and run.
+//! Output-filter providers lack an engine equivalent and return safe
+//! defaults (`AIL_digital_output_filter` null, the attribute and
+//! preference calls no-ops) so v7 titles link and run. Pipeline-stage
+//! properties route filter stages to the sample's attached filter
+//! (`AIL_sample_stage_property` in api/v8.zig, `AIL_sample_stage_attribute`
+//! below); the processor getters return the callback the setter stored.
 
 const std = @import("std");
 const openmiles = @import("openmiles");
@@ -254,7 +258,11 @@ pub fn AIL_sample_reverb_levels(s_opt: ?*Sample, dry_level: ?*f32, wet_level: ?*
     if (wet_level) |p| p.* = s.reverb_level;
 }
 pub fn AIL_set_sample_info(s_opt: ?*Sample, info: *const AILSOUNDINFO) callconv(.winapi) i32 {
-    const s = s_opt orelse return 0; // SDK (wavefile.cpp): 0 on null S/info
+    openmiles.clearLastError();
+    const s = s_opt orelse {
+        openmiles.setLastError("AIL_set_sample_info: sample is null");
+        return 0;
+    }; // SDK (wavefile.cpp): 0 on null S/info
     // Channel-count selection mirrors AIL_API_set_sample_info (verified by
     // disassembling 7.0k vs 8.0e/9.1d). The arm is chosen at compile time from
     // the AILSOUNDINFO shape: v8/v9 add a `channel_mask` field, v7 and earlier
@@ -461,7 +469,13 @@ pub fn AIL_find_filter(name: [*:0]const u8, ret: ?*?*openmiles.Provider) callcon
         if (ret) |rp| rp.* = null;
         return 0;
     }
-    if (!std.mem.eql(u8, std.mem.span(name), std.mem.span(openmiles.builtin_filter_name))) {
+    // Identity compare per textkey, as bank/event/filter names: a
+    // differently cased or decomposed spelling of the enumerated name
+    // finds the same filter, where byte equality missed it.
+    if (!openmiles.textkey.eqlFolded(openmiles.boundedCString(name, openmiles.max_caller_string_bytes) orelse {
+        if (ret) |rp| rp.* = null;
+        return 0;
+    }, std.mem.span(openmiles.builtin_filter_name))) {
         if (ret) |rp| rp.* = null;
         return 0;
     }
@@ -494,18 +508,41 @@ pub fn AIL_digital_driver_processor(dig_opt: ?*DigitalDriver, pipeline_stage: i3
     return @ptrFromInt(driver.driver_processors[idx].load(.acquire));
 }
 pub fn AIL_sample_stage_attribute(s_opt: ?*Sample, name: [*:0]const u8, val: *anyopaque) callconv(.winapi) void {
-    _ = s_opt;
-    _ = name;
-    _ = val;
+    // No stage slot: the attached filter is the only stage with attributes
+    // in this build (see AIL_enumerate_sample_stage_properties in
+    // api/v8.zig), so this reads exactly like AIL_filter_sample_attribute.
+    const s = s_opt orelse return;
+    const out: *f32 = @ptrCast(@alignCast(val));
+    out.* = s.filterAttribute(openmiles.boundedCString(name, openmiles.max_caller_string_bytes) orelse {
+        out.* = 0.0;
+        return;
+    });
 }
 pub fn AIL_set_sample_stage_preference(s_opt: ?*Sample, name: [*:0]const u8, val: *const anyopaque) callconv(.winapi) void {
-    _ = s_opt;
-    _ = name;
-    _ = val;
+    const s = s_opt orelse return;
+    const v: *const f32 = @ptrCast(@alignCast(val));
+    s.setFilterAttribute(openmiles.boundedCString(name, openmiles.max_caller_string_bytes) orelse return, v.*);
 }
 pub fn AIL_enumerate_sample_stage_attributes(s_opt: ?*Sample, next: *?*anyopaque, dest: *anyopaque) callconv(.winapi) i32 {
-    _ = s_opt;
-    _ = dest;
+    // A sample with an attached filter enumerates its Cutoff/Order, as
+    // AIL_enumerate_filter_sample_attributes does; any other sample (or a
+    // null argument) has no stage attributes and the walk ends cleared.
+    const s = s_opt orelse {
+        next.* = null;
+        return 0;
+    };
+    if (s.attached_filter == null) {
+        next.* = null;
+        return 0;
+    }
+    const names = [_][*:0]const u8{ "Cutoff", "Order" };
+    const idx: usize = openmiles.enumCursorIndex(next.*);
+    if (idx < names.len) {
+        const out: *[*:0]const u8 = @ptrCast(@alignCast(dest));
+        out.* = names[idx];
+        next.* = @ptrFromInt(idx + 1);
+        return 1;
+    }
     next.* = null;
     return 0;
 }
@@ -546,6 +583,11 @@ fn defaultChannelLevelCh(src_ch: u32, dest: usize, src: usize) f32 {
 fn logicalChannels(driver: *DigitalDriver) usize {
     return @min(@as(usize, driver.engine_channels), max_logical_channels);
 }
+// Driver channel for speaker `spk` in a routing row, or -1 out of range.
+fn routedChannel(row: [speaker.spk_count]i8, spk: i32) i32 {
+    if (spk < 0 or spk > speaker.SPK_MAX_INDEX) return -1;
+    return row[@intCast(spk)];
+}
 pub fn AIL_sample_channel_levels(s_opt: ?*Sample, src: ?*const anyopaque, dst: ?*const anyopaque, levels: ?*f32, n_levels: i32) callconv(.winapi) void {
     const s = s_opt orelse return;
     const src_idx: [*]const i32 = @ptrCast(@alignCast(src orelse return));
@@ -563,7 +605,7 @@ pub fn AIL_sample_channel_levels(s_opt: ?*Sample, src: ?*const anyopaque, dst: ?
     while (i < n_capped) : (i += 1) {
         const sc = srcChanOfRouted(s, src_idx[i], routed);
         const dspk = dst_idx[i];
-        const dc: i32 = if (dspk >= 0 and dspk <= speaker.SPK_MAX_INDEX) row[@intCast(dspk)] else -1;
+        const dc: i32 = routedChannel(row, dspk);
         if (sc < 0 or dc < 0) {
             lv[i] = 0.0;
             continue;
@@ -599,7 +641,7 @@ pub fn AIL_set_sample_channel_levels(s_opt: ?*Sample, src: ?*const anyopaque, ds
     while (i < n_capped) : (i += 1) {
         const sc = srcChanOfRouted(s, src_idx[i], routed);
         const dspk = dst_idx[i];
-        const dc: i32 = if (dspk >= 0 and dspk <= speaker.SPK_MAX_INDEX) row[@intCast(dspk)] else -1;
+        const dc: i32 = routedChannel(row, dspk);
         if (sc < 0 or dc < 0) continue;
         s.user_channel_levels[@intCast(dc)][@intCast(sc)] = lv[i];
     }
@@ -734,7 +776,7 @@ pub fn AIL_set_speaker_reverb_levels(dig_opt: ?*DigitalDriver, wet_array: ?*cons
     var i: usize = 0;
     while (i < n) : (i += 1) {
         const s = spks[i];
-        const dch: i32 = if (s >= 0 and s <= speaker.SPK_MAX_INDEX) row[@intCast(s)] else -1;
+        const dch: i32 = routedChannel(row, s);
         if (dch < 0) continue;
         if (wet_array) |w| {
             const wp: [*]const f32 = @ptrCast(@alignCast(w));
@@ -866,7 +908,7 @@ pub fn RIB_load_static_provider_library(main_fn: ?*anyopaque, description: [*:0]
     const fn_ptr = main_fn orelse return null;
     const rib_main: openmiles.RIB_Main_ptr = @ptrCast(@alignCast(fn_ptr));
     const fail_msg = "Failed to load static provider library";
-    const provider = openmiles.Provider.init(openmiles.global_allocator) catch |err| {
+    const provider = openmiles.Provider.init(openmiles.global_allocator.*) catch |err| {
         log("RIB_load_static_provider_library: allocation failed ({any})\n", .{err});
         openmiles.setLastError(fail_msg);
         return null;
@@ -875,15 +917,19 @@ pub fn RIB_load_static_provider_library(main_fn: ?*anyopaque, description: [*:0]
     defer if (owned) provider.deinit();
     // The provider's name is the caller's description; the static entry point
     // has no library path to take a basename from.
-    const name = openmiles.global_allocator.dupeSentinel(u8, std.mem.span(description), 0) catch {
+    const description_slice = openmiles.boundedCString(description, openmiles.max_caller_string_bytes) orelse {
         openmiles.setLastError(fail_msg);
         return null;
     };
-    openmiles.global_allocator.free(provider.name);
+    const name = openmiles.global_allocator.*.dupeSentinel(u8, description_slice, 0) catch {
+        openmiles.setLastError(fail_msg);
+        return null;
+    };
+    openmiles.global_allocator.*.free(provider.name);
     provider.name = name;
     const status = openmiles.callStaticRibMain(provider, rib_main, 1);
     if (status == 0) {
-        log("RIB_load_static_provider_library: RIB_Main for '{s}' reported failure (returned 0)\n", .{std.mem.span(description)});
+        log("RIB_load_static_provider_library: RIB_Main for '{s}' reported failure (returned 0)\n", .{description_slice});
         openmiles.setLastError(fail_msg);
         return null;
     }
@@ -948,16 +994,28 @@ pub fn AIL_quick_set_low_pass_cut_off_v7(audio: ?*Sample, cut_off: f32) callconv
 // are accepted for ABI fidelity; the rest forward to the v8/v9 implementation.
 
 // stage DSP attributes were v7-only and carried a stage index as the second arg.
+// SAMPLESTAGE (mss.h, as in api/v8.zig): SP_ASI_DECODER = 0, SP_FILTER_0..7 =
+// 1..8, SP_MERGE = 9. Only the filter stages route to the attached filter;
+// ASI-decoder and merge stages have no attributes here, so their calls keep
+// the read untouched (the v8 stage-property spelling reports not-found).
+const sp_filter_first: i32 = 1;
+const sp_filter_last: i32 = 8;
+fn isFilterStage(stage_index: i32) bool {
+    return stage_index >= sp_filter_first and stage_index <= sp_filter_last;
+}
 pub fn AIL_sample_stage_attribute_v7(s_opt: ?*Sample, stage_index: i32, name: [*:0]const u8, val: *anyopaque) callconv(.winapi) void {
-    _ = stage_index;
+    if (!isFilterStage(stage_index)) return;
     AIL_sample_stage_attribute(s_opt, name, val);
 }
 pub fn AIL_set_sample_stage_preference_v7(s_opt: ?*Sample, stage_index: i32, name: [*:0]const u8, val: *const anyopaque) callconv(.winapi) void {
-    _ = stage_index;
+    if (!isFilterStage(stage_index)) return;
     AIL_set_sample_stage_preference(s_opt, name, val);
 }
 pub fn AIL_enumerate_sample_stage_attributes_v7(s_opt: ?*Sample, stage_index: i32, next: *?*anyopaque, dest: *anyopaque) callconv(.winapi) i32 {
-    _ = stage_index;
+    if (!isFilterStage(stage_index)) {
+        next.* = null;
+        return 0;
+    }
     return AIL_enumerate_sample_stage_attributes(s_opt, next, dest);
 }
 // channel levels: v7 @8/@12 lacked the src/dst speaker-matrix pointers v8 added.

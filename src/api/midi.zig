@@ -26,7 +26,11 @@ pub fn AIL_close_XMIDI_driver(driver_opt: ?*MidiDriver) callconv(.winapi) void {
     AIL_close_midi_driver(driver);
 }
 pub fn AIL_allocate_sequence_handle(driver_opt: ?*MidiDriver) callconv(.winapi) ?*Sequence {
-    const driver = driver_opt orelse return null;
+    openmiles.clearLastError();
+    const driver = driver_opt orelse {
+        openmiles.setLastError("AIL_allocate_sequence_handle: driver is null");
+        return null;
+    };
     log("AIL_allocate_sequence_handle(driver={*})\n", .{driver});
     return openmiles.Sequence.init(driver) catch |err| {
         log("AIL_allocate_sequence_handle(driver={*}): Sequence.init failed ({any})\n", .{ driver, err });
@@ -40,17 +44,26 @@ pub fn AIL_release_sequence_handle(seq_opt: ?*Sequence) callconv(.winapi) void {
     seq.deinit();
 }
 pub fn AIL_init_sequence(seq_opt: ?*Sequence, data: *anyopaque, sequence_num: i32) callconv(.winapi) i32 {
-    const seq = seq_opt orelse return 0;
-    log("AIL_init_sequence(seq={*}, data={*}, sequence_num={d})\n", .{ seq, data, sequence_num });
     openmiles.clearLastError();
+    const seq = seq_opt orelse {
+        openmiles.setLastError("AIL_init_sequence: sequence is null");
+        return 0;
+    };
+    log("AIL_init_sequence(seq={*}, data={*}, sequence_num={d})\n", .{ seq, data, sequence_num });
     // The third parameter is the sequence/track index (0-based), NOT the data size.
     const raw: [*]const u8 = @ptrCast(@alignCast(data));
-    const midi_len = openmiles.detectMidiSize(raw);
-    // The detector returns the streaming sentinel ("length unknown", not a
-    // length) for an image that is neither FORM nor MThd, or an MThd whose
-    // track extents exceed the sentinel budget; slicing with it reads far past
-    // the game's allocation. Refuse, as MSS does for unidentifiable MIDI.
-    if (midi_len == 0 or midi_len == openmiles.streaming_sentinel_size) {
+    // Unmeasurable (neither FORM nor MThd, or an MThd whose track extents
+    // exceed the sentinel budget) has no length to slice; a measured length,
+    // even exactly the sentinel, is usable.
+    const midi_len: usize = switch (openmiles.detectMidiSize(raw)) {
+        .sized => |n| n,
+        .unmeasurable => {
+            log("AIL_init_sequence: no usable MIDI length (unmeasurable)\n", .{});
+            openmiles.setLastError("Unrecognized MIDI data");
+            return 0;
+        },
+    };
+    if (midi_len == 0) {
         log("AIL_init_sequence: no usable MIDI length (detected {d})\n", .{midi_len});
         openmiles.setLastError("Unrecognized MIDI data");
         return 0;
@@ -237,12 +250,12 @@ pub fn AIL_list_MIDI(midi: ?*const anyopaque, midi_size: u32, lst: ?*?*anyopaque
         const format = std.mem.readInt(u16, data[8..10], .big);
         const tracks = std.mem.readInt(u16, data[10..12], .big);
         const division = std.mem.readInt(u16, data[12..14], .big);
-        text = std.fmt.allocPrintSentinel(openmiles.global_allocator, "Standard MIDI File\nFormat: {d}\nTracks: {d}\nDivision: {d} ticks/quarter\n", .{ format, tracks, division }, 0) catch {
+        text = std.fmt.allocPrintSentinel(openmiles.global_allocator.*, "Standard MIDI File\nFormat: {d}\nTracks: {d}\nDivision: {d} ticks/quarter\n", .{ format, tracks, division }, 0) catch {
             openmiles.setLastError("AIL_list_MIDI: cannot format the listing");
             return 0;
         };
     } else if (std.mem.eql(u8, data[0..4], "FORM")) {
-        text = std.fmt.allocPrintSentinel(openmiles.global_allocator, "XMIDI sequence\nSize: {d} bytes\n", .{midi_size}, 0) catch {
+        text = std.fmt.allocPrintSentinel(openmiles.global_allocator.*, "XMIDI sequence\nSize: {d} bytes\n", .{midi_size}, 0) catch {
             openmiles.setLastError("AIL_list_MIDI: cannot format the listing");
             return 0;
         };
@@ -250,7 +263,7 @@ pub fn AIL_list_MIDI(midi: ?*const anyopaque, midi_size: u32, lst: ?*?*anyopaque
         openmiles.setLastError("AIL_list_MIDI: unrecognized MIDI image");
         return 0;
     }
-    defer openmiles.global_allocator.free(text);
+    defer openmiles.global_allocator.*.free(text);
 
     // C-allocate only with an out-pointer: otherwise nobody could free it.
     if (lst) |pp| {
@@ -327,7 +340,10 @@ pub fn AIL_send_channel_voice_message(mdi_opt: ?*MidiDriver, seq_opt: ?*Sequence
     switch (msg_type) {
         0x80 => tsf_mod.tsf_channel_note_off(sf, channel, b1),
         0x90 => if (b2 > 0) {
-            _ = tsf_mod.tsf_channel_note_on(sf, channel, b1, @as(f32, @floatFromInt(b2)) / 127.0);
+            // velocityGain holds the exact bits of this division for every
+            // byte (test in engine/midi.zig), so the lookup skips the
+            // divide on every note-on instead of recomputing it.
+            _ = tsf_mod.tsf_channel_note_on(sf, channel, b1, openmiles.velocityGain[@intCast(b2)]);
         } else {
             tsf_mod.tsf_channel_note_off(sf, channel, b1);
         },
@@ -375,7 +391,7 @@ pub fn AIL_send_sysex_message(mdi_opt: ?*MidiDriver, data: *anyopaque) callconv(
     const is_xg = body.len >= 6 and body[0] == 0x43 and body[2] == 0x4C and
         body[3] == 0x00 and body[4] == 0x00 and body[5] == 0x7E;
     if (is_gm or is_gs or is_xg) {
-        log("AIL_send_sysex_message: recognized GM/GS/XG reset — resetting all channels\n", .{});
+        log("AIL_send_sysex_message: recognized GM/GS/XG reset: resetting all channels\n", .{});
         // A reset is four controllers per channel; a rejected one leaves the
         // channel half reset (voices sounding, old volume and pan) with no
         // downstream sign, so name the channel and controller.
@@ -458,7 +474,9 @@ pub fn AIL_register_ICA_array(seq_opt: ?*Sequence, arr: *anyopaque) callconv(.wi
         while (cc < 128) : (cc += 1) {
             const val = data[@intCast(ch * 128 + cc)];
             if (val != 0) {
-                _ = openmiles.tsf.tsf_channel_midi_control(sf, seq.getPhysicalChannel(ch), cc, val);
+                const phys = seq.getPhysicalChannel(ch);
+                seq.recordController(phys, @intCast(cc), val);
+                _ = openmiles.tsf.tsf_channel_midi_control(sf, phys, cc, val);
             }
         }
     }
@@ -467,11 +485,15 @@ pub fn AIL_register_ICA_array(seq_opt: ?*Sequence, arr: *anyopaque) callconv(.wi
 // void const* wave_lib, S32 polyphony): param 2 is the MIDI driver (not a
 // sequence) and param 4 is the polyphony count.
 pub fn AIL_create_wave_synthesizer(dig_opt: ?*DigitalDriver, mdi: ?*MidiDriver, dls: ?*anyopaque, polyphony: i32) callconv(.winapi) ?*MidiDriver {
-    const dig = dig_opt orelse return null;
+    openmiles.clearLastError();
+    const dig = dig_opt orelse {
+        openmiles.setLastError("AIL_create_wave_synthesizer: digital driver is null");
+        return null;
+    };
     _ = dig;
     _ = mdi;
     _ = polyphony;
-    const driver = MidiDriver.init(openmiles.global_allocator) catch |err| {
+    const driver = MidiDriver.init(openmiles.global_allocator.*) catch |err| {
         log("AIL_create_wave_synthesizer: MidiDriver.init failed ({any})\n", .{err});
         openmiles.setLastError("Failed to create wave synthesizer");
         return null;

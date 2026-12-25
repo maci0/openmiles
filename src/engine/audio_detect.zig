@@ -78,11 +78,13 @@ pub fn detectImageClass(raw: [*]const u8) ?DetectedImage {
         return .{ .sized = @min(@as(usize, body) +| 8, max_declared_image_size) };
     }
     if (raw[0] == 'M' and raw[1] == 'T' and raw[2] == 'h' and raw[3] == 'd') {
-        const n = detectMidiSize(raw);
-        // An unfinished walk reports the sentinel: streaming, never a sized
-        // extent of that many bytes.
-        if (n == streaming_sentinel_size) return .streaming;
-        return .{ .sized = n };
+        // An unfinished walk is streaming, never a sized extent; a walk that
+        // measures exactly the sentinel is still sized (the typed result
+        // keeps the two apart, where the flat usize conflated them).
+        return switch (detectMidiSize(raw)) {
+            .sized => |n| .{ .sized = n },
+            .unmeasurable => .streaming,
+        };
     }
     if (raw[0] == 'O' and raw[1] == 'g' and raw[2] == 'g' and raw[3] == 'S') return .streaming;
     if ((raw[0] == 0xFF and (raw[1] & 0xE0) == 0xE0) or
@@ -94,10 +96,21 @@ pub fn detectImageClass(raw: [*]const u8) ?DetectedImage {
     return null;
 }
 
-pub fn detectMidiSize(raw: [*]const u8) usize {
+/// Measured MIDI-image extent, or unmeasurable. A flat `usize` with the
+/// streaming sentinel as the unmeasurable marker conflated the two: a walk
+/// measuring exactly `streaming_sentinel_size` bytes compared equal to the
+/// sentinel, so `AIL_init_sequence` refused a valid 16 MiB image and
+/// `detectImageClass` reported it streaming. The typed result separates
+/// "measured, this many bytes" from "no extent was measured".
+pub const MidiSize = union(enum) {
+    sized: usize,
+    unmeasurable,
+};
+
+pub fn detectMidiSize(raw: [*]const u8) MidiSize {
     if (raw[0] == 'F' and raw[1] == 'O' and raw[2] == 'R' and raw[3] == 'M') {
         const body = std.mem.readInt(u32, raw[4..8], .big);
-        return @min(@as(usize, body) +| 8, max_declared_image_size);
+        return .{ .sized = @min(@as(usize, body) +| 8, max_declared_image_size) };
     }
     if (raw[0] == 'M' and raw[1] == 'T' and raw[2] == 'h' and raw[3] == 'd') {
         const hdr_size = std.mem.readInt(u32, raw[4..8], .big);
@@ -105,27 +118,26 @@ pub fn detectMidiSize(raw: [*]const u8) usize {
         var pos: usize = @as(usize, 8) +| hdr_size;
         // An untouched header is not a measured image: with 0 tracks the
         // loop below never runs, so a huge hdr_size would otherwise return
-        // pos past the sentinel, which the caller's `== sentinel` refusal
-        // misses and slices as a length. Bound the starting cursor too, as
-        // the per-track check does.
-        if (pos >= streaming_sentinel_size) return streaming_sentinel_size;
+        // pos past the sentinel and slice as a length. Bound the starting
+        // cursor too, as the per-track checks do.
+        if (pos > streaming_sentinel_size) return .unmeasurable;
         var tracks_found: u16 = 0;
         while (tracks_found < num_tracks) {
-            if (pos +| 8 > streaming_sentinel_size) return streaming_sentinel_size;
+            if (pos +| 8 > streaming_sentinel_size) return .unmeasurable;
             // A non-MTrk chunk did not measure the image (as in
-            // dls_container.smfImageSizePtr): report the sentinel, not the
-            // offset, so AIL_init_sequence refuses it instead of taking a
+            // dls_container.smfImageSizePtr): unmeasurable, not the offset,
+            // so AIL_init_sequence refuses it instead of taking a
             // header-sized prefix as the sequence.
-            if (!std.mem.eql(u8, raw[pos .. pos + 4], "MTrk")) return streaming_sentinel_size;
+            if (!std.mem.eql(u8, raw[pos .. pos + 4], "MTrk")) return .unmeasurable;
             const trk_raw = raw + pos + 4;
             const trk_len = std.mem.readInt(u32, trk_raw[0..4], .big);
-            if (trk_len > streaming_sentinel_size - pos - 8) return streaming_sentinel_size;
+            if (trk_len > streaming_sentinel_size - pos - 8) return .unmeasurable;
             pos = pos +| 8 +| trk_len;
             tracks_found += 1;
         }
-        return pos;
+        return .{ .sized = pos };
     }
-    return streaming_sentinel_size;
+    return .unmeasurable;
 }
 
 // Exact / case-insensitive 4..N-byte magic compares with bounds checking.
@@ -187,7 +199,7 @@ pub fn detectFileType(data: *anyopaque, len: u32) i32 {
     const buf = @as([*]const u8, @ptrCast(@alignCast(data)))[0..@intCast(len)];
     const AILSOUNDINFO = soundinfo.AILSOUNDINFO;
 
-    // 1. WAV: classify via the robust AIL_WAV_info parser (needs a data chunk).
+    // 1. WAV: classify via the AIL_WAV_info parser (needs a data chunk).
     var si: AILSOUNDINFO = .{};
     var mp3_off: usize = 0;
     var mp3_len: usize = buf.len;
@@ -336,7 +348,13 @@ pub fn wavInfoBounded(raw: [*]const u8, max_len: usize, info: *anyopaque) i32 {
             break;
         }
         const next = offset +| chunk_size +| (chunk_size & 1); // pad to even (saturating)
-        if (next < offset - 8) break; // wrap only; next == offset is a zero-size chunk
+        // Wrap guard: `offset` here is already past the chunk header, so a
+        // wrapped `next` lands below the header start (old offset - 8 =
+        // current offset), not below `offset - 8`. The old bound let a
+        // 32-bit wrap to a value in [header_start, offset) re-enter the
+        // walk above the current chunk instead of stopping. `next ==
+        // offset` is a zero-size chunk and still advances by the header.
+        if (next < offset) break;
         offset = next;
     }
     if (data_ptr == null) return 0;
@@ -365,22 +383,28 @@ pub fn wavInfoBounded(raw: [*]const u8, max_len: usize, info: *anyopaque) i32 {
     }
     if (audio_format == 0x0011 and bits_per_sample == 4) {
         // IMA ADPCM: use the fact chunk's sample count if present, else derive
-        // from the block size (SDK formula).
-        if (fact_samples) |fs| {
-            out.samples = fs;
-        } else if (block_align > 0 and num_channels > 0) {
+        // from the block size (SDK formula). The fact count is file-controlled,
+        // so clamp it to what the data present can decode: one partial final
+        // block still needs a whole block in the file, and each block holds
+        // samples_per_block frames. An unclamped lie (50M samples over a
+        // 512-byte block) otherwise sizes the zero-extension allocation in
+        // AIL_decompress_ADPCM and the fact value games read back.
+        const derived_max: u32 = blk: {
             // The IMA ADPCM block header holds 4 bytes per channel, so the
             // divisor is 4 * channels. A shift by channels/2 matches only for
             // powers of two (3 channels: 8, not 12).
             const header_bytes: u32 = 4 * @as(u32, num_channels);
-            if (block_align > header_bytes) {
-                const samples_per_block: u32 = audio_encoding.imaSamplesPerBlock(block_align, num_channels);
-                const blocks: u32 = (data_len +| (block_align - 1)) / block_align;
-                out.samples = blocks *| samples_per_block;
-            } else out.samples = 0;
-        } else out.samples = 0;
+            if (block_align <= header_bytes or num_channels == 0) break :blk 0;
+            const samples_per_block: u32 = audio_encoding.imaSamplesPerBlock(block_align, num_channels);
+            const blocks: u64 = @divFloor(@as(u64, data_len) + block_align - 1, block_align); // ceil: a partial block counts
+            const max64 = blocks * @as(u64, samples_per_block);
+            break :blk @intCast(@min(max64, @as(u64, std.math.maxInt(u32))));
+        };
+        if (fact_samples) |fs| {
+            out.samples = @min(fs, derived_max);
+        } else out.samples = derived_max;
     } else if (bits_per_sample > 0 and num_channels > 0) {
-        out.samples = @intCast(@min((@as(u64, data_len) * 8) / (@as(u64, bits_per_sample) * num_channels), std.math.maxInt(u32)));
+        out.samples = @intCast(@min(@divFloor(@as(u64, data_len) * 8, @as(u64, bits_per_sample) * num_channels), std.math.maxInt(u32)));
     } else out.samples = 0;
     return 1;
 }

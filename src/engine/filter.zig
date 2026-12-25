@@ -1,13 +1,18 @@
 //! Low-pass filter node attached to digital samples and drivers.
 
 const std = @import("std");
-// Hub import kept for Provider/DigitalDriver/Sample types; leaf-only needs
-// (ma, log, result text, list removal) come from their owners directly.
-const root = @import("../root.zig");
+// Sibling types taken from their owners, not the root hub: root
+// re-exports them and imports this file back, so hub names are the cycle.
+const digital = @import("digital.zig");
+const provider_mod = @import("../rib/provider.zig");
 const ma = @import("ma_c");
 const log = @import("../utils/logger.zig").log;
 const maResultDescription = @import("../utils/ma_result.zig").maResultDescription;
 const removeFirst = @import("../utils/list.zig").removeFirst;
+const indexOfFirst = @import("../utils/list.zig").indexOfFirst;
+const handle_registry = @import("../utils/handle_registry.zig");
+const textkey = @import("../utils/textkey.zig");
+const io: std.Io = std.Io.Threaded.global_single_threaded.io();
 
 /// Fallback ceiling for the low-pass cutoff when the engine rate is unusable.
 const DEFAULT_CUTOFF_HZ: f64 = 22050.0;
@@ -21,19 +26,29 @@ pub const max_open_filters: usize = 64;
 /// through root, not from a sibling api module.
 pub const builtin_filter_name: [*:0]const u8 = "OpenMiles Low-Pass Filter";
 
+/// The sample downstream target with its filter back-reference cleared,
+/// so outputTarget skips the (dying or detaching) filter; the reference
+/// is restored before returning. Callers hold attached_mutex.
+fn targetExcludingFilter(sample: *digital.Sample) ?*ma.ma_node {
+    const saved = sample.attached_filter;
+    sample.attached_filter = null;
+    defer sample.attached_filter = saved;
+    return sample.outputTarget();
+}
+
 /// MSS Filter handle backed by miniaudio's ma_lpf_node. Created via
 /// AIL_open_filter, attached via AIL_set_sample_filter (exported by no build;
 /// see never_export in main.zig). An attached sample routes through the
 /// filter node before the engine endpoint.
 pub const Filter = struct {
-    provider: *root.Provider,
-    driver: *root.DigitalDriver,
+    provider: *provider_mod.Provider,
+    driver: *digital.DigitalDriver,
     allocator: std.mem.Allocator,
     lpf_node: ma.ma_lpf_node,
     lpf_initialized: bool = false,
     cutoff_frequency: f64 = DEFAULT_CUTOFF_HZ, // Hz; initLpfNode replaces this with the driver Nyquist
     order: u32 = 2, // 2nd-order = 12dB/octave rolloff
-    attached_samples: std.ArrayListUnmanaged(*root.Sample),
+    attached_samples: std.ArrayListUnmanaged(*digital.Sample),
     // Guards attached_samples and every Sample.attached_filter write: attach
     // and detach run on game/timer threads (AIL_set_sample_filter,
     // Sample.deinit) while deinit walks and frees the list, so an unlocked
@@ -57,13 +72,13 @@ pub const Filter = struct {
     /// list (being cleared) and the engine (already uninit'd).
     driver_is_dead: bool = false,
 
-    pub fn init(provider: *root.Provider, driver: *root.DigitalDriver) !*Filter {
+    pub fn init(provider: *provider_mod.Provider, driver: *digital.DigitalDriver) !*Filter {
         // Ceiling pre-check under the lock: an unlocked len read races a
         // concurrent append reallocating the list.
-        driver.registry_mutex.lockUncancelable(root.io);
+        driver.registry_mutex.lockUncancelable(io);
         const at_cap = driver.filters.items.len >= max_open_filters;
         const count = driver.filters.items.len;
-        driver.registry_mutex.unlock(root.io);
+        driver.registry_mutex.unlock(io);
         if (at_cap) {
             log("Filter.init: {d} filters are already open on this driver (the ceiling); no filter was created\n", .{count});
             return error.TooManyFilters;
@@ -83,21 +98,21 @@ pub const Filter = struct {
         // walks this list; the driver drain in deinit takes the same lock).
         // Re-check the ceiling there: two racing inits past the pre-check
         // must not both take the last slot.
-        driver.registry_mutex.lockUncancelable(root.io);
+        driver.registry_mutex.lockUncancelable(io);
         if (driver.filters.items.len >= max_open_filters) {
             const cap_count = driver.filters.items.len;
-            driver.registry_mutex.unlock(root.io);
+            driver.registry_mutex.unlock(io);
             // The errdefers above uninit the node and destroy the handle;
             // freeing here too would double-free both.
             log("Filter.init: {d} filters are already open on this driver (the ceiling); no filter was created\n", .{cap_count});
             return error.TooManyFilters;
         }
         driver.filters.append(driver.allocator, self) catch |err| {
-            driver.registry_mutex.unlock(root.io);
+            driver.registry_mutex.unlock(io);
             return err;
         };
-        driver.registry_mutex.unlock(root.io);
-        root.trackLiveHandle(.filter, @intFromPtr(self));
+        driver.registry_mutex.unlock(io);
+        handle_registry.trackLiveHandle(.filter, @intFromPtr(self));
         return self;
     }
 
@@ -139,20 +154,20 @@ pub const Filter = struct {
         // if driver_is_dead (the driver is iterating its list and frees
         // us). Claim by address first, touching no field, as Sample.deinit
         // does: a repeat release names freed memory.
-        if (!root.claimHandleRelease(.filter, @intFromPtr(self))) {
+        if (!handle_registry.claimHandleRelease(.filter, @intFromPtr(self))) {
             log("Filter.deinit: this handle has already been released; the release is ignored\n", .{});
             return;
         }
         if (!self.driver_is_dead) {
-            self.driver.registry_mutex.lockUncancelable(root.io);
-            defer self.driver.registry_mutex.unlock(root.io);
+            self.driver.registry_mutex.lockUncancelable(io);
+            defer self.driver.registry_mutex.unlock(io);
             removeFirst(&self.driver.filters, self);
         }
         // Clear attached samples' back-references; re-route to the engine
         // endpoint only if the driver is alive. Under attached_mutex: a
         // concurrent detach (Sample.deinit on another thread) must not
         // swap-remove from the list this walk reads, nor free its buffer.
-        self.attached_mutex.lockUncancelable(root.io);
+        self.attached_mutex.lockUncancelable(io);
         for (self.attached_samples.items) |sample| {
             sample.attached_filter = null;
             if (!self.driver_is_dead and sample.is_initialized) {
@@ -181,12 +196,12 @@ pub const Filter = struct {
         }
         // Explicit unlock, not defer: the defers would run after destroy(self)
         // and touch the freed mutex word.
-        self.attached_mutex.unlock(root.io);
+        self.attached_mutex.unlock(io);
         self.allocator.destroy(self);
     }
 
     /// Attach a sample's audio output to route through this filter.
-    pub fn attachSample(self: *Filter, sample: *root.Sample) void {
+    pub fn attachSample(self: *Filter, sample: *digital.Sample) void {
         if (!self.lpf_initialized or !sample.is_initialized) return;
         if (sample.attached_filter == self) return;
         // Detach from a different filter first so attached_samples lists stay
@@ -204,8 +219,8 @@ pub const Filter = struct {
         // two filters cannot invert (each would hold its own and wait for
         // the other's). The re-checks under the lock refuse a race another
         // thread won while this call was detaching.
-        self.attached_mutex.lockUncancelable(root.io);
-        defer self.attached_mutex.unlock(root.io);
+        self.attached_mutex.lockUncancelable(io);
+        defer self.attached_mutex.unlock(io);
         if (sample.attached_filter == self) return;
         if (sample.attached_filter != null) {
             log("Filter.attachSample: sample was attached to another filter concurrently; this attachment is refused\n", .{});
@@ -229,10 +244,7 @@ pub const Filter = struct {
         // re-route so the sample never feeds a node that does not track it.
         self.attached_samples.append(self.allocator, sample) catch |err| {
             log("Filter.attachSample: failed to track sample ({any})\n", .{err});
-            const saved = sample.attached_filter;
-            sample.attached_filter = null;
-            const target = sample.outputTarget();
-            sample.attached_filter = saved;
+            const target = targetExcludingFilter(sample);
             const reroute = ma.ma_node_attach_output_bus(
                 sample.outputSource(),
                 0,
@@ -249,16 +261,22 @@ pub const Filter = struct {
 
     /// Detach a sample from this filter, routing its source (the built-in
     /// low-pass when installed, else the sound) to its next target.
-    pub fn detachSample(self: *Filter, sample: *root.Sample) bool {
-        self.attached_mutex.lockUncancelable(root.io);
-        defer self.attached_mutex.unlock(root.io);
+    pub fn detachSample(self: *Filter, sample: *digital.Sample) bool {
+        self.attached_mutex.lockUncancelable(io);
+        defer self.attached_mutex.unlock(io);
+        // Not tracked here: already detached, or since moved to another
+        // filter (whose attach already detached it from this one). A repeat
+        // detach must leave that attachment alone: rerouting here would
+        // steal the sample from its current filter and clearing the
+        // back-reference would leave that filter tracking a sample it no
+        // longer names, freed without its routing restored.
+        // One scan finds the entry; the unlink below reuses its index
+        // instead of rescanning the list inside removeFirst.
+        const tracked_idx = indexOfFirst(&self.attached_samples, sample) orelse return true;
         if (sample.is_initialized) {
             // Target excludes this filter (outputTarget would return it
             // while the back-reference is still set).
-            const saved = sample.attached_filter;
-            sample.attached_filter = null;
-            const target = sample.outputTarget();
-            sample.attached_filter = saved;
+            const target = targetExcludingFilter(sample);
             const attach = ma.ma_node_attach_output_bus(
                 sample.outputSource(),
                 0,
@@ -276,14 +294,14 @@ pub const Filter = struct {
             }
         }
         sample.attached_filter = null;
-        removeFirst(&self.attached_samples, sample);
+        _ = self.attached_samples.swapRemove(tracked_idx);
         return true;
     }
 
     /// Set the low-pass cutoff frequency in Hz and reinitialize the filter.
     pub fn setCutoff(self: *Filter, frequency: f64) void {
-        self.config_mutex.lockUncancelable(root.io);
-        defer self.config_mutex.unlock(root.io);
+        self.config_mutex.lockUncancelable(io);
+        defer self.config_mutex.unlock(io);
         self.setCutoffLocked(frequency);
     }
 
@@ -358,16 +376,13 @@ pub const Filter = struct {
         // reporting silence as a successful rebuild. Under attached_mutex,
         // as deinit's walk: a concurrent detach must not edit the list
         // mid-walk.
-        self.attached_mutex.lockUncancelable(root.io);
-        defer self.attached_mutex.unlock(root.io);
+        self.attached_mutex.lockUncancelable(io);
+        defer self.attached_mutex.unlock(io);
         for (self.attached_samples.items) |sample| {
             const repoint = ma.ma_node_attach_output_bus(sample.outputSource(), 0, @ptrCast(&self.lpf_node.baseNode), 0);
             if (repoint != ma.MA_SUCCESS) {
                 log("Filter.rebuildLpfNode: re-pointing a sample at the rebuilt node failed ({d}: {s}); it is rerouted to the engine endpoint\n", .{ repoint, maResultDescription(repoint) });
-                const saved = sample.attached_filter;
-                sample.attached_filter = null;
-                const target = sample.outputTarget();
-                sample.attached_filter = saved;
+                const target = targetExcludingFilter(sample);
                 const reroute = ma.ma_node_attach_output_bus(sample.outputSource(), 0, target, 0);
                 if (reroute != ma.MA_SUCCESS) {
                     log("Filter.rebuildLpfNode: rerouting sample {*} to the engine endpoint also failed ({d}: {s}); it stays wired to the rebuilt node\n", .{ sample, reroute, maResultDescription(reroute) });
@@ -379,14 +394,16 @@ pub const Filter = struct {
 
     /// Set a named attribute. Supported: "Cutoff" (Hz), "Order" (1-4).
     pub fn setAttribute(self: *Filter, name: []const u8, value: f32) void {
-        self.config_mutex.lockUncancelable(root.io);
-        defer self.config_mutex.unlock(root.io);
-        if (std.ascii.eqlIgnoreCase(name, "cutoff")) {
+        self.config_mutex.lockUncancelable(io);
+        defer self.config_mutex.unlock(io);
+        if (textkey.eqlFolded(name, "cutoff")) {
             self.setCutoffLocked(@floatCast(value));
-        } else if (std.ascii.eqlIgnoreCase(name, "order")) {
+        } else if (textkey.eqlFolded(name, "order")) {
             // Guard NaN (which would slip past @max/@min and panic @intFromFloat).
+            // Round, not truncate: the property is an f32, so 2.9 names
+            // order 3, not 2 (@intFromFloat alone would floor it).
             const v: f32 = if (std.math.isNan(value)) 1.0 else @max(1.0, @min(value, 4.0));
-            const new_order: u32 = @intFromFloat(v);
+            const new_order: u32 = @intFromFloat(@round(v));
             if (new_order != self.order) {
                 const previous = self.order;
                 self.order = new_order;
@@ -399,13 +416,10 @@ pub const Filter = struct {
                         // order/cutoff say otherwise. Log it; lpf_initialized
                         // false keeps a later attach out of the gone node.
                         log("Filter.setAttribute: restoring order {d} also failed ({d}: {s}); the filter node is gone and its samples are rerouted to the engine endpoint\n", .{ previous, restore, maResultDescription(restore) });
-                        self.attached_mutex.lockUncancelable(root.io);
-                        defer self.attached_mutex.unlock(root.io);
+                        self.attached_mutex.lockUncancelable(io);
+                        defer self.attached_mutex.unlock(io);
                         for (self.attached_samples.items) |sample| {
-                            const saved = sample.attached_filter;
-                            sample.attached_filter = null;
-                            const target = sample.outputTarget();
-                            sample.attached_filter = saved;
+                            const target = targetExcludingFilter(sample);
                             const reroute = ma.ma_node_attach_output_bus(sample.outputSource(), 0, target, 0);
                             if (reroute != ma.MA_SUCCESS) {
                                 log("Filter.setAttribute: rerouting sample {*} to the engine endpoint failed ({d}: {s}); it stays wired to the filter being lost\n", .{ sample, reroute, maResultDescription(reroute) });
@@ -425,7 +439,7 @@ pub const Filter = struct {
     /// case-insensitive like get/set). The v7+ *_property entry points use it
     /// to tell a miss from a 0 value; getAttribute answers 0 for both.
     pub fn hasAttribute(_: *const Filter, name: []const u8) bool {
-        return std.ascii.eqlIgnoreCase(name, "cutoff") or std.ascii.eqlIgnoreCase(name, "order");
+        return textkey.eqlFolded(name, "cutoff") or textkey.eqlFolded(name, "order");
     }
 
     /// Get a named attribute value. Returns 0 for unknown attributes.
@@ -434,11 +448,11 @@ pub const Filter = struct {
         // pair update must read one consistent cutoff/order, not a torn
         // f64 or a half-applied order change.
         const mself: *Filter = @alignCast(@constCast(self));
-        mself.config_mutex.lockUncancelable(root.io);
-        defer mself.config_mutex.unlock(root.io);
-        if (std.ascii.eqlIgnoreCase(name, "cutoff")) {
+        mself.config_mutex.lockUncancelable(io);
+        defer mself.config_mutex.unlock(io);
+        if (textkey.eqlFolded(name, "cutoff")) {
             return @floatCast(self.cutoff_frequency);
-        } else if (std.ascii.eqlIgnoreCase(name, "order")) {
+        } else if (textkey.eqlFolded(name, "order")) {
             return @floatFromInt(self.order);
         }
         return 0;

@@ -5,14 +5,11 @@
 # Enforced by `make lint` (ruff check + ruff format --check); run directly with
 #   ruff check . && ruff format --check .
 #
-# Not selected: T20/T201 (printing the report is the job), ANN001/ANN201,
-# D103 and D401 (annotating every script's internals and documenting every
-# three-line accessor in imperative mood in one pass dwarfs those scripts;
-# see the per-file ignores below, which shrink that set file by file), D203/D213
+# Not selected: T20/T201 (printing the report is the job), D203/D213
 # (incompatible halves of D211/D212), CPY (no file carries a copyright
-# notice, so it would fail every script), DOC201/DOC501 (docstring
-# Returns/Raises completeness gaps; DOC102/DOC202/DOC403/DOC502 and DOC402
-# run, below, as the tree passes them). COM812/COM819 are ignored below (they fight the
+# notice, so it would fail every script), DOC201 (docstring Returns
+# completeness gaps; DOC102/DOC202/DOC403/DOC502, DOC402 and DOC501 run,
+# below, as the tree passes them). COM812/COM819 are ignored below (they fight the
 # formatter over trailing commas; the formatter wins).
 #
 # Everything else the tree passes runs, including categories nothing can trip
@@ -35,10 +32,14 @@
 # file-wide ignore, so a new complex function in the same file still fails;
 # re-measure with `ruff check --isolated --select C901`. check_exports.main
 # also carries PLR0912 (13 branches): the missing-positional check that names
-# a mistyped flag instead of the absent DLLs.
+# a mistyped flag instead of the absent DLLs. Three more functions that
+# crossed the line (check_config_docs.main, gate_common.deterministic_env,
+# gen_sbom.nested_components) were split into helpers instead of carrying
+# new ignores, so the scoped set stays those five.
 #
 # Preview is on for lint only (`[lint] preview`, so the formatter keeps its
-# stable output): PLR0914 (too-many-locals), PLR6201 (literal-membership),
+# stable output): PLR0914 (too-many-locals), PLR0917 (too-many-positional-arguments),
+# PLR6201 (literal-membership),
 # S404 (suspicious-subprocess-import), DOC402 (docstring-missing-yields) and
 # RUF105 (`# noqa` -> `# ruff: ignore`) run. PLR0914's one violation
 # (check_config_docs.main, 18 locals; file-scoped below, like the ANN/D
@@ -101,13 +102,14 @@ select = [
     "Q",    # quotes
     "RET",  # return statements
     "RUF",  # ruff-specific
-    "unused-noqa",  # unused-noqa: stale suppressions fail (named explicitly; prefix-only selects miss it)
+    "unused-suppression-comment",  # unused-noqa: stale suppressions fail (named explicitly; prefix-only selects miss it)
+    "too-many-positional-parameters", # PLR0917: positional-arg count (tree passes; preview)
     "S",    # flake8-bandit
     "SIM",  # simplify
     "SLF",  # private member access
     "SLOT", # dataclass __slots__
     "T10",  # stray debugger
-    "p-print", # stray pprint (T201 stays out with T20: printing is the job)
+    "pprint", # stray pprint (T201 stays out with T20: printing is the job)
     "TD",   # TODO/FIXME/XXX left in a gate that is the gate
     "TID",  # tidy imports
     "TRY",  # tryceratops
@@ -122,34 +124,34 @@ select = [
     "TC",   # typing-only imports left at runtime
     "COM",  # commas (except COM812/COM819, ignored below)
     "line-too-long", # line too long (the 100-char cap above; E alone leaves it to the formatter)
-    "missing-type-function-argument", # function-argument annotation (per-file-ignored where unannotated; ratchet below)
-    "missing-return-type-public-function", # public-function return annotation (per-file-ignored where unannotated)
-    "missing-type-args", # *args annotation
-    "missing-type-kwargs", # **kwargs annotation
-    "missing-return-type-private-function", # private-function return annotation
-    "missing-return-type-special-method", # special-method annotation
-    "missing-return-type-static-method", # static-method return annotation
-    "missing-return-type-class-method", # class-method return annotation
+    "unannotated-parameter", # function-argument annotation (per-file-ignored where unannotated; ratchet below)
+    "missing-return-annotation-for-public-function", # public-function return annotation (per-file-ignored where unannotated)
+    "unannotated-args", # *args annotation
+    "unannotated-kwargs", # **kwargs annotation
+    "missing-return-annotation-for-private-function", # private-function return annotation
+    "missing-return-annotation-for-special-method", # special-method annotation
+    "missing-return-annotation-for-static-method", # static-method return annotation
+    "missing-return-annotation-for-class-method", # class-method return annotation
     "any-type", # Any annotation
-    "missing-trailing-period", # missing-trailing-period (first line)
-    "non-imperative-mood", # non-imperative-mood (per-file-ignored where noun-phrased; ratchet below)
+    "docstring-summary-without-period", # missing-trailing-period (first line)
+    "non-imperative-docstring-summary", # non-imperative-mood (per-file-ignored where noun-phrased; ratchet below)
     "signature-in-docstring", # signature-in-docstring
-    "missing-blank-line-after-summary", # blank line between summary and description
-    "new-line-after-last-paragraph", # closing quotes on their own line
+    "incorrect-blank-line-after-docstring-summary", # blank line between summary and description
+    "missing-newline-after-last-docstring-paragraph", # closing quotes on their own line
     "escape-sequence-in-docstring", # raw docstring when backslashes present
-    "first-word-uncapitalized", # first-word-uncapitalized
+    "docstring-starts-with-lowercase-letter", # first-word-uncapitalized
     "docstring-starts-with-this", # docstring-starts-with-this
-    "non-capitalized-section-name", # non-capitalized-section-name
-    "missing-new-line-after-section-name", # missing-new-line-after-section-name
-    "missing-section-underline-after-name", # missing-section-underline-after-name
-    "mismatched-section-underline-length", # mismatched-section-underline-length
-    "no-blank-line-after-section", # no-blank-line-after-section
-    "no-blank-line-before-section", # no-blank-line-before-section
-    "blank-lines-between-header-and-content", # blank-lines-between-header-and-content
-    "missing-blank-line-after-last-section", # missing-blank-line-after-last-section
+    "incorrectly-capitalized-docstring-section-name", # non-capitalized-section-name
+    "missing-newline-after-docstring-section-name", # missing-new-line-after-section-name
+    "blank-line-before-docstring-section-underline", # missing-section-underline-after-name
+    "incorrect-docstring-section-underline-length", # mismatched-section-underline-length
+    "missing-blank-line-after-docstring-section", # no-blank-line-after-section
+    "missing-blank-line-before-docstring-section", # no-blank-line-before-section
+    "extra-blank-line-before-docstring-section-content", # blank-lines-between-header-and-content
+    "missing-blank-line-after-last-docstring-section", # missing-blank-line-after-last-section
     "empty-docstring-section", # empty-docstring-section
-    "missing-terminal-punctuation", # missing-terminal-punctuation (first line)
-    "missing-section-name-colon", # missing-section-name-colon
+    "docstring-summary-without-terminal-punctuation", # missing-terminal-punctuation (first line)
+    "docstring-section-name-without-colon", # missing-section-name-colon
     "overload-with-docstring", # overload-with-docstring
     "empty-docstring", # empty-docstring
     "undocumented-public-module", # undocumented-public-module
@@ -161,33 +163,34 @@ select = [
     "undocumented-public-nested-class", # undocumented-public-nested-class
     "undocumented-public-init", # undocumented-public-init
     "unnecessary-multiline-docstring", # unnecessary-multiline-docstring
-    "blank-line-before-function", # blank-line-before-function
-    "blank-line-after-function", # blank-line-after-function
-    "incorrect-blank-line-after-class", # incorrect-blank-line-after-class
+    "blank-line-before-function-docstring", # blank-line-before-function
+    "blank-line-after-function-docstring", # blank-line-after-function
+    "incorrect-blank-line-after-class-docstring", # incorrect-blank-line-after-class
     "docstring-tab-indentation", # docstring-tab-indentation
-    "under-indentation", # under-indentation
-    "over-indentation", # over-indentation
-    "surrounding-whitespace", # surrounding-whitespace
-    "blank-line-before-class", # no-blank-line-before-class
-    "multi-line-summary-first-line", # multi-line-summary-first-line
-    "overindented-section", # overindented-section
-    "overindented-section-underline", # overindented-section-underline
-    "triple-single-quotes", # triple-single-quotes
-    "missing-dashed-underline-after-section", # missing-dashed-underline-after-section
-    "undocumented-param", # undocumented-param
-    "docstring-missing-yields", # DOC402: a yielding function documents its Yields section
-    "docstring-extraneous-parameter", # DOC102: no Args entry for a parameter the function lacks
-    "docstring-extraneous-returns", # DOC202: no Returns section on a function that returns nothing
-    "docstring-extraneous-yields", # DOC403: no Yields section on a function that yields nothing
-    "docstring-extraneous-exception", # DOC502: no Raises entry for an exception never raised
-    "incorrect-section-order", # D420: docstring sections in the documented order
+    "under-indented-docstring-line", # under-indentation
+    "over-indented-docstring-line", # over-indentation
+    "whitespace-around-docstring-text", # surrounding-whitespace
+    "blank-line-before-class-docstring", # no-blank-line-before-class
+    "multiline-docstring-summary-on-separate-line", # multi-line-summary-first-line
+    "over-indented-docstring-section", # overindented-section
+    "over-indented-docstring-section-underline", # overindented-section-underline
+    "unconventional-docstring-quotes", # triple-single-quotes
+    "missing-docstring-section-underline", # missing-dashed-underline-after-section
+    "undocumented-parameter", # undocumented-param
+    "missing-docstring-yields-section", # DOC402: a yielding function documents its Yields section
+    "undocumented-raised-exception", # DOC501: a raising function documents its Raises section
+    "extraneous-docstring-parameter", # DOC102: no Args entry for a parameter the function lacks
+    "extraneous-docstring-returns-section", # DOC202: no Returns section on a function that returns nothing
+    "extraneous-docstring-yields-section", # DOC403: no Yields section on a function that yields nothing
+    "extraneous-docstring-exception", # DOC502: no Raises entry for an exception never raised
+    "incorrect-docstring-section-order", # D420: docstring sections in the documented order
     "property-docstring-starts-with-verb", # D421: a property docstring reads as an action
 ]
 # TRY003: every message here names the offending symbol and version, which is
 # the point of the tool; moving them into exception classes would hide it.
 # COM812/COM819: the formatter owns trailing commas; selecting them makes the
 # formatter and the linter fight over the same comma.
-ignore = ["raise-vanilla-args", "missing-trailing-comma", "prohibited-trailing-comma"]
+ignore = ["raise-exception-with-message", "missing-trailing-comma", "unnecessary-trailing-comma"]
 
 [lint.mccabe]
 max-complexity = 10
@@ -201,21 +204,15 @@ max-complexity = 10
 # import subprocess for fixed-argv gate calls, and PLR0914 on
 # check_config_docs.main (18 locals). New files get neither for free.
 [lint.per-file-ignores]
-"scripts/check_config_docs.py" = ["missing-type-function-argument", "missing-return-type-public-function", "undocumented-public-function", "non-imperative-mood", "too-many-locals"]
+"scripts/check_config_docs.py" = ["too-many-locals"]
 "scripts/check_examples.py" = ["suspicious-subprocess-import"]
-"scripts/check_exports.py" = ["missing-type-function-argument", "missing-return-type-public-function", "undocumented-public-function"]
-"scripts/check_header.py" = ["missing-type-function-argument", "missing-return-type-public-function", "undocumented-public-function", "non-imperative-mood", "suspicious-subprocess-import"]
-"scripts/check_release_archive.py" = ["undocumented-public-function"]
-"scripts/check_release_version.py" = ["missing-type-function-argument", "undocumented-public-function", "suspicious-subprocess-import"]
-"scripts/check_test_collection.py" = ["missing-type-function-argument", "missing-return-type-public-function", "undocumented-public-function", "non-imperative-mood", "suspicious-subprocess-import"]
-"scripts/check_threat_model_refs.py" = []
-"scripts/check_toolchain_pins.py" = ["missing-type-function-argument", "missing-return-type-public-function", "undocumented-public-function", "non-imperative-mood"]
-"scripts/check_vendored.py" = ["missing-type-function-argument", "missing-return-type-public-function", "undocumented-public-function", "non-imperative-mood"]
-"scripts/check_versions.py" = ["missing-type-function-argument", "missing-return-type-public-function", "undocumented-public-function", "non-imperative-mood"]
-"scripts/check_workflow_shell.py" = ["undocumented-public-function", "non-imperative-mood", "suspicious-subprocess-import"]
-"scripts/filter_roots.py" = ["non-imperative-mood"]
-"scripts/gate_common.py" = ["non-imperative-mood", "suspicious-subprocess-import"]
-"scripts/gen_sbom.py" = ["missing-type-function-argument", "missing-return-type-public-function", "undocumented-public-function", "non-imperative-mood"]
+"scripts/check_header.py" = ["unannotated-parameter", "missing-return-annotation-for-public-function", "undocumented-public-function", "non-imperative-docstring-summary", "suspicious-subprocess-import"]
+"scripts/check_release_version.py" = ["suspicious-subprocess-import"]
+"scripts/check_test_collection.py" = ["suspicious-subprocess-import"]
+"scripts/check_toolchain_pins.py" = ["unannotated-parameter", "missing-return-annotation-for-public-function", "undocumented-public-function", "non-imperative-docstring-summary"]
+"scripts/check_vendored.py" = ["unannotated-parameter", "missing-return-annotation-for-public-function", "undocumented-public-function", "non-imperative-docstring-summary"]
+"scripts/check_workflow_shell.py" = ["suspicious-subprocess-import"]
+"scripts/gate_common.py" = ["suspicious-subprocess-import"]
 
 [format]
 docstring-code-format = true

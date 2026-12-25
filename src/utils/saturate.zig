@@ -38,7 +38,11 @@ pub fn unitToMidi127(v: f32) i32 {
 /// negative or huge positions from external callers.
 pub fn satU64(v: f64) u64 {
     if (!(v >= 0)) return 0; // false for NaN and negatives
-    if (v >= 1.8446744e19) return std.math.maxInt(u64);
+    // f64s just below 2^64 are exact integers (ulp 2048), so convert
+    // them; 2^64 itself overflows u64, so saturate there. A decimal
+    // approximation of 2^64 sits below it and would saturate those
+    // exact values early.
+    if (v >= 18446744073709551616.0) return std.math.maxInt(u64);
     return @intFromFloat(v);
 }
 
@@ -78,6 +82,9 @@ test "satU64 clamps non-finite and out-of-range, truncates in-range" {
     try testing.expectEqual(@as(u64, 0), satU64(-std.math.inf(f64)));
     try testing.expectEqual(std.math.maxInt(u64), satU64(std.math.inf(f64)));
     try testing.expectEqual(std.math.maxInt(u64), satU64(1.9e19));
+    // The largest f64 below 2^64 (2^64 - 2048) converts to itself, not
+    // maxInt: it stays under the 2^64 threshold, so @intFromFloat is exact.
+    try testing.expectEqual(@as(u64, 18446744073709549568), satU64(18446744073709549568.0));
     try testing.expectEqual(@as(u64, 0), satU64(0.9));
     try testing.expectEqual(@as(u64, 1) << 63, satU64(9223372036854775808.0));
     try testing.expectEqual(@as(u64, 12_345_678), satU64(12_345_678.9));

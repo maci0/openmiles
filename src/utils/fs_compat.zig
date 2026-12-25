@@ -4,6 +4,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const logger = @import("logger.zig");
+const textkey = @import("textkey.zig");
 const wide = @import("wide.zig");
 const name_random = @import("name_random.zig");
 const limits = @import("limits.zig");
@@ -140,10 +141,63 @@ pub fn maybeResolveCaseInsensitivePath(path: []const u8, out_buf: []u8) ?[]const
 /// file there. The case resolver above rewrites only paths it can stat per
 /// component; one through an unresolvable directory keeps the caller's
 /// spelling, and an exact compare would treat one module as two. So Windows
-/// compares separator- and case-insensitively; elsewhere a path is its bytes
-/// (`A.asi` and `a.asi` differ).
+/// compares separator- and case-insensitively. macOS folds case too, though
+/// only in its default APFS configuration: this library cannot probe the
+/// volume's case sensitivity (no such std.Io query), and a case-sensitive
+/// APFS volume would then read two distinct files as one identity here.
+/// That errs toward refusing a second load of a same-spelled bank, the
+/// direction the identity key already chooses on Windows; a game on a
+/// case-sensitive volume that keeps two banks differing only by case
+/// loses the second load (it resolves to the first record). A native
+/// macOS build is refused in build.zig today, so this shapes the Wine
+/// host path and any future native build.
+/// Elsewhere a path is its bytes (`A.asi` and `a.asi` differ).
+///
+/// The case fold is the identity key fold (textkey.zig: full case folding
+/// plus NFC), not ASCII bytes: a non-ASCII directory letter folds the same
+/// way bank and event names fold, and the NFD and NFC spellings of one
+/// directory agree. Separators are unified before folding, on copies, so
+/// neither input is mutated. Off Windows and macOS the filesystem is
+/// case-sensitive, so case still distinguishes files there, but macOS
+/// still spells one filename in NFD while a bank or config may carry NFC:
+/// byte equality would load one file twice, so non-folding targets compare
+/// after NFC only.
 pub fn pathEql(a: []const u8, b: []const u8) bool {
-    if (!is_windows) return std.mem.eql(u8, a, b);
+    if (!is_windows and builtin.os.tag != .macos) return textkey.eqlNormalized(a, b);
+    // Separators unify in stack scratch: registered providers and banks
+    // are path-compared per load call, and the heap pair paid two page
+    // allocations per compare. A path past the scratch keeps the owned
+    // fold, with the same result.
+    const stack_cap: usize = 512;
+    if (a.len <= stack_cap and b.len <= stack_cap) {
+        var buf_a: [stack_cap]u8 = undefined;
+        var buf_b: [stack_cap]u8 = undefined;
+        const na = unifiedSeparators(&buf_a, a);
+        const nb = unifiedSeparators(&buf_b, b);
+        return textkey.eqlFolded(na, nb);
+    }
+    const alloc = std.heap.page_allocator;
+    const na = unifiedSeparatorsAlloc(alloc, a) catch return asciiPathEql(a, b);
+    defer alloc.free(na);
+    const nb = unifiedSeparatorsAlloc(alloc, b) catch return asciiPathEql(a, b);
+    defer alloc.free(nb);
+    return textkey.eqlFolded(na, nb);
+}
+
+fn unifiedSeparators(dest: []u8, path: []const u8) []const u8 {
+    for (path, 0..) |c, i| dest[i] = if (c == '\\') '/' else c;
+    return dest[0..path.len];
+}
+
+fn unifiedSeparatorsAlloc(alloc: std.mem.Allocator, path: []const u8) ![]u8 {
+    const out = try alloc.dupe(u8, path);
+    for (out) |*c| {
+        if (c.* == '\\') c.* = '/';
+    }
+    return out;
+}
+
+fn asciiPathEql(a: []const u8, b: []const u8) bool {
     if (a.len != b.len) return false;
     for (a, b) |ca, cb| {
         if (ca == '/' or ca == '\\') {
@@ -245,6 +299,16 @@ fn stagedName(path: []const u8, buf: []u8) ![]const u8 {
 
 const staged_permissions: std.Io.File.Permissions = if (builtin.os.tag == .windows) .default_file else .fromMode(0o600);
 
+fn removeStaged(io: std.Io, tmp: []const u8, path: []const u8, why: []const u8, err: ?anyerror) void {
+    deleteFile(io, tmp) catch |del_err| {
+        if (err) |e| {
+            log("fs_compat: cannot remove staged neighbour '{s}' after {s} onto '{s}' ({any}: {any}); it stays on disk\n", .{ tmp, why, path, e, del_err });
+        } else {
+            log("fs_compat: cannot remove staged neighbour '{s}' after {s} '{s}' ({any}); it stays on disk\n", .{ tmp, why, path, del_err });
+        }
+    };
+}
+
 /// Write `bytes` whole to `path` through an exclusive staging neighbour in
 /// the same directory, renaming over `path` only once every byte is stored
 /// and synced. A short or failed write removes the neighbour and leaves any
@@ -272,29 +336,44 @@ pub fn writeWholeFile(io: std.Io, path: []const u8, bytes: []const u8) !usize {
     const len = writeLength(path, bytes.len);
     tmpf.writeStreamingAll(io, bytes[0..len]) catch |err| {
         tmpf.close(io);
-        deleteFile(io, tmp) catch |del_err| {
-            log("fs_compat: cannot remove staged neighbour '{s}' after a failed write onto '{s}' ({any}: {any}); it stays on disk\n", .{ tmp, path, err, del_err });
-        };
+        removeStaged(io, tmp, path, "a failed write", err);
         return err;
     };
     tmpf.sync(io) catch |err| {
         tmpf.close(io);
-        deleteFile(io, tmp) catch |del_err| {
-            log("fs_compat: cannot remove staged neighbour '{s}' after a failed sync onto '{s}' ({any}: {any}); it stays on disk\n", .{ tmp, path, err, del_err });
-        };
+        removeStaged(io, tmp, path, "a failed sync", err);
         return err;
     };
     tmpf.close(io);
     if (len != bytes.len) {
-        deleteFile(io, tmp) catch |del_err| {
-            log("fs_compat: cannot remove staged neighbour '{s}' after a short write onto '{s}' ({any}); it stays on disk\n", .{ tmp, path, del_err });
-        };
+        removeStaged(io, tmp, path, "a short write", null);
         return error.ShortWrite;
     }
-    std.Io.Dir.cwd().rename(tmp, std.Io.Dir.cwd(), path, io) catch |err| {
-        deleteFile(io, tmp) catch |del_err| {
-            log("fs_compat: cannot remove staged neighbour '{s}' after a failed rename onto '{s}' ({any}); it stays on disk\n", .{ tmp, path, del_err });
-        };
+    // Re-check the final component just before the rename: a symlink
+    // swapped in while the staging neighbour was written would otherwise
+    // be replaced by the rename, defeating the refuse-a-link check above.
+    // The window shrinks to the rename itself; rename replaces a link
+    // itself, never its target, so the residual is a replaced link entry.
+    if (std.Io.Dir.cwd().statFile(io, path, .{ .follow_symlinks = false })) |st| {
+        if (!limits.isRegularKind(st.kind)) {
+            removeStaged(io, tmp, path, "refusing a link at", null);
+            return error.PathAlreadyExists;
+        }
+    } else |err| switch (err) {
+        error.FileNotFound => {},
+        else => {
+            removeStaged(io, tmp, path, "a failed stat of", null);
+            return err;
+        },
+    }
+    // Route an absolute destination through renameAbsolute: joining an
+    // absolute sub-path onto the cwd handle is what every other verb here
+    // avoids with its Absolute twin, and a rooted Windows spelling under
+    // a cwd-relative rename is the case those twins exist for. The
+    // staging neighbour shares the destination's directory, so both
+    // paths are absolute together or relative together.
+    (if (std.fs.path.isAbsolute(path)) std.Io.Dir.renameAbsolute(tmp, path, io) else std.Io.Dir.cwd().rename(tmp, std.Io.Dir.cwd(), path, io)) catch |err| {
+        removeStaged(io, tmp, path, "a failed rename onto", null);
         return err;
     };
     return len;
@@ -303,14 +382,37 @@ pub fn writeWholeFile(io: std.Io, path: []const u8, bytes: []const u8) !usize {
 pub fn openFile(io: std.Io, path: []const u8, options: std.Io.Dir.OpenFileOptions) !std.Io.File {
     if (fault) |f| if (f.open) |hook| if (hook(path)) |err| return err;
     const absolute = std.fs.path.isAbsolute(path);
-    return (if (absolute) std.Io.Dir.openFileAbsolute(io, path, options) else std.Io.Dir.cwd().openFile(io, path, options)) catch |err| {
+    // Pre-open stat: refuse a FIFO/device/directory by path so opening one
+    // cannot block the caller thread (a FIFO open waits for a writer). The
+    // post-open stat on the handle still proves the opened object; a
+    // stat that fails falls through to the open, whose error reports it.
+    if (std.Io.Dir.cwd().statFile(io, path, .{ .follow_symlinks = true })) |st| {
+        if (!limits.isRegularKind(st.kind)) return error.NotRegularFile;
+    } else |_| {}
+    const file = (if (absolute) std.Io.Dir.openFileAbsolute(io, path, options) else std.Io.Dir.cwd().openFile(io, path, options)) catch |err| {
         var resolved_buf: [std.fs.max_path_bytes]u8 = undefined;
         const resolved = retryPath(path, &resolved_buf) orelse return err;
-        return (if (absolute) std.Io.Dir.openFileAbsolute(io, resolved, options) else std.Io.Dir.cwd().openFile(io, resolved, options)) catch |retry_err| {
+        const retry = (if (absolute) std.Io.Dir.openFileAbsolute(io, resolved, options) else std.Io.Dir.cwd().openFile(io, resolved, options)) catch |retry_err| {
             reportRetryFailure(path, err, resolved, retry_err);
             return retry_err;
         };
+        if (!limits.isRegularKind((retry.stat(io) catch {
+            retry.close(io);
+            return error.FileOpenFailed;
+        }).kind)) {
+            retry.close(io);
+            return error.NotRegularFile;
+        }
+        return retry;
     };
+    if (!limits.isRegularKind((file.stat(io) catch {
+        file.close(io);
+        return error.FileOpenFailed;
+    }).kind)) {
+        file.close(io);
+        return error.NotRegularFile;
+    }
+    return file;
 }
 
 /// Name both failures when a case-insensitive retry also fails. Only the
@@ -336,18 +438,19 @@ pub fn openDir(io: std.Io, path: []const u8, options: std.Io.Dir.OpenOptions) !s
 
 pub fn createFile(io: std.Io, path: []const u8, flags: std.Io.Dir.CreateFileOptions) !std.Io.File {
     if (fault) |f| if (f.open) |hook| if (hook(path)) |err| return err;
-    if (std.fs.path.isAbsolute(path)) {
-        return std.Io.Dir.createFileAbsolute(io, path, flags);
-    }
-    // Same case-insensitive retry as the opens: MSS resolves names
-    // case-insensitively on Windows, so a game writing "C:\Juegos\x.wav" into a
-    // directory spelled "juegos" creates the file, and AIL_file_read of that
-    // name must find it. Without this the read succeeds and the identical
-    // write fails.
-    return std.Io.Dir.cwd().createFile(io, path, flags) catch |err| {
+    const absolute = std.fs.path.isAbsolute(path);
+    // Same case-insensitive retry as the opens, on either route: MSS
+    // resolves names case-insensitively on Windows, so a game writing
+    // "C:\Juegos\x.wav" into a directory spelled "juegos" creates the
+    // file, and AIL_file_read of that name must find it. Without this the
+    // read succeeds and the identical write fails. The absolute route
+    // skipped the retry while its relative sibling and createFileAbsolute
+    // carried it, so an absolute game path written through this seam
+    // failed where the same relative spelling succeeded.
+    return (if (absolute) std.Io.Dir.createFileAbsolute(io, path, flags) else std.Io.Dir.cwd().createFile(io, path, flags)) catch |err| {
         var resolved_buf: [std.fs.max_path_bytes]u8 = undefined;
         const resolved = retryPath(path, &resolved_buf) orelse return err;
-        return std.Io.Dir.cwd().createFile(io, resolved, flags) catch |retry_err| {
+        return (if (absolute) std.Io.Dir.createFileAbsolute(io, resolved, flags) else std.Io.Dir.cwd().createFile(io, resolved, flags)) catch |retry_err| {
             reportRetryFailure(path, err, resolved, retry_err);
             return retry_err;
         };
@@ -408,7 +511,6 @@ const testing = std.testing;
 
 test "writeAll stores the bytes and syncs before reporting" {
     defer fault = null;
-    fault = null;
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     const io = std.Io.Threaded.global_single_threaded.io();
@@ -492,17 +594,33 @@ test "readLength and writeLength clamp to len and honor per-path hooks" {
 
 test "pathEql folds separator and case on Windows only" {
     try testing.expect(pathEql("zig-out/bin/mock.asi", "zig-out/bin/mock.asi"));
-    if (is_windows) {
-        try testing.expect(pathEql("Plugins\\Mock.ASI", "plugins/mock.asi"));
-        try testing.expect(pathEql("C:\\Games\\mock.asi", "c:/games/MOCK.ASI"));
-        try testing.expect(!pathEql("plugins\\mock.asi", "plugins\\other.asi"));
+    if (is_windows or builtin.os.tag == .macos) {
+        // macOS default APFS folds case like Windows (see pathEql); the
+        // backslash spellings stay Windows-only (POSIX has one separator),
+        // which is why the macOS arm uses forward slashes.
+        try testing.expect(pathEql("Plugins/Mock.ASI", "plugins/mock.asi"));
+        if (is_windows) {
+            try testing.expect(pathEql("Plugins\\Mock.ASI", "plugins/mock.asi"));
+            try testing.expect(pathEql("C:\\Games\\mock.asi", "c:/games/MOCK.ASI"));
+        }
+        try testing.expect(!pathEql("plugins/mock.asi", "plugins/other.asi"));
     } else {
         try testing.expect(!pathEql("Plugins/Mock.asi", "plugins/mock.asi"));
+        // Case still distinguishes files here; only the spelling form is
+        // folded, so the NFD name macOS stores and the NFC name a bank or
+        // config carries are one path, while "CAF\u{c9}" and
+        // "caf\u{e9}" stay two.
+        try testing.expect(pathEql("cafe\u{301}/mock.asi", "caf\u{e9}/mock.asi"));
+        try testing.expect(!pathEql("CAF\u{c9}/mock.asi", "caf\u{e9}/mock.asi"));
+        try testing.expect(!pathEql("B\xf6se/mock.asi", "b\xf6se/mock.asi"));
     }
 }
 
 test "writeWholeFile refuses a pre-planted symlink and leaves its target intact" {
-    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    // Runs on Windows too: std.Io creates the link there, and the
+    // pre-rename stat (follow_symlinks=false) classifies it `.sym_link`,
+    // so the refusal portability the symlink gate promises is exercised
+    // on the platform where the rename would replace the link entry.
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     const io = std.Io.Threaded.global_single_threaded.io();
@@ -572,4 +690,27 @@ test "writeWholeFile leaves the previous file intact on a short write" {
     const after = try tmp.dir.readFileAlloc(io, "save.bin", testing.allocator, .unlimited);
     defer testing.allocator.free(after);
     try testing.expectEqualSlices(u8, "new", after);
+}
+
+test "openFile refuses a directory and accepts a regular file through a symlink" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const io = std.Io.Threaded.global_single_threaded.io();
+    const seed = try tmp.dir.createFile(io, "real.wav", .{});
+    try seed.writeStreamingAll(io, "RIFFxxxxWAVEfmt ");
+    seed.close(io);
+    try tmp.dir.createDir(io, "subdir", .default_dir);
+    try tmp.dir.symLink(io, "real.wav", "link.wav", .{});
+    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir_len = try tmp.dir.realPath(io, &dir_buf);
+    const dir_path = dir_buf[0..dir_len];
+    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dirp = try std.fmt.bufPrint(&path_buf, "{s}{c}subdir", .{ dir_path, std.fs.path.sep });
+    try testing.expectError(error.NotRegularFile, openFile(io, dirp, .{}));
+    var link_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const linkp = try std.fmt.bufPrint(&link_buf, "{s}{c}link.wav", .{ dir_path, std.fs.path.sep });
+    const f = try openFile(io, linkp, .{});
+    defer f.close(io);
+    try testing.expectEqual(@as(u64, 16), try f.length(io));
 }

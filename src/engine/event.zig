@@ -264,7 +264,17 @@ pub const EventConstruct = struct {
     // A C-string argument passed through the C ABI as an opaque pointer.
     fn fieldCStr(self: *EventConstruct, p: ?*const anyopaque) void {
         if (p) |ptr| {
-            self.fieldStr(std.mem.span(@as([*:0]const u8, @ptrCast(ptr))));
+            // An unterminated field refuses the step (failed flag) instead of
+            // scanning past the caller's allocation into the field text.
+            const s = file_limits.boundedCString(@ptrCast(ptr), file_limits.max_caller_string_bytes) orelse {
+                // Through markFailed, not a bare flag: close() refuses the
+                // build either way, but only markFailed logs why the step
+                // vanished (an unterminated caller string has no text to
+                // name, so the pointer is the only identifier left).
+                self.markFailed();
+                return;
+            };
+            self.fieldStr(s);
         } else {
             self.fieldStr("");
         }
@@ -908,10 +918,8 @@ test "nextStep tolerates CRLF between steps" {
     // inter-step CRLF must not end the walk: with it, the cursor lands on
     // CR, whose type tag is out of range, and the ramp decode dropped
     // the following clear_state.
-    const ramp = ":n;l;1.5;tg;0;0;2;\r\n";
-    const mid = nextStep(ramp, &step, &scratch) orelse return error.TestUnexpectedResult;
+    _ = nextStep(":n;l;1.5;tg;0;0;2;\r\n", &step, &scratch) orelse return error.TestUnexpectedResult;
     try testing.expectEqual(@as(f32, 1.5), step.u.ramp.time);
-    _ = mid;
     const joined = ":n;l;1.5;tg;0;0;2;\r\n<;";
     const first = nextStep(joined, &step, &scratch) orelse return error.TestUnexpectedResult;
     try testing.expectEqual(@as(f32, 1.5), step.u.ramp.time);

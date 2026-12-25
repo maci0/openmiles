@@ -672,6 +672,15 @@ def compile_problems():
 # that define only outside Debug, because glibc's features.h #warnings
 # (promoted by -Werror) when it is set at -O0, failing every TU that includes
 # a libc header on gnu targets but not musl. Compile only; nothing runs.
+class _CompileRun:
+    """CompletedProcess stand-in when zig cc cannot run: nonzero, named."""
+
+    def __init__(self, exc: BaseException) -> None:
+        self.returncode = 1
+        self.stdout = ""
+        self.stderr = f"zig cc could not run: {exc}"
+
+
 def compile_header(zig, tu, out_dir):
     return subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
         [
@@ -757,6 +766,7 @@ def compile_header(zig, tu, out_dir):
             "-Wbad-function-cast",
             "-Wcast-function-type",
             "-Wswitch-enum",
+            "-Wsign-conversion",
             "-D_FORTIFY_SOURCE=2",
             # Without prefix maps the DWARF comp_dir names this checkout and
             # temp dir, so bytes differ per machine (see
@@ -793,7 +803,13 @@ def compile_version(zig, version):
             encoding="utf-8",
             newline="\n",
         )
-        return compile_header(zig, tu, tmp)
+        try:
+            return compile_header(zig, tu, tmp)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            # A zig that cannot run or times out is not a successful
+            # compile: returning it as a failed run keeps every version
+            # named instead of a traceback that names none.
+            return _CompileRun(exc)
 
 
 def main():
@@ -845,12 +861,16 @@ def main():
     for p in problems:
         print(p, file=sys.stderr)
 
+    # Coverage is the passing summary; on failure it joins the problems on
+    # stderr, so stdout stays empty when the check fails.
+    stream = sys.stderr if problems else sys.stdout
     for version in SUPPORTED_VERSIONS:
         provided = {name for name in exports if emitted(exports, never_export, name, version)}
         covered = len(provided & declared_by_version[version])
         print(
             f"v{version}: {covered}/{len(provided)} exported symbols declared in mss.h"
-            + (f" ({len(provided) - covered} undeclared)" if args.verbose else "")
+            + (f" ({len(provided) - covered} undeclared)" if args.verbose else ""),
+            file=stream,
         )
 
     return 1 if problems else 0

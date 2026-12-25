@@ -85,12 +85,12 @@ pub const AtomicI64 = struct {
 
     pub fn swap(self: *AtomicI64, v: i64, order: std.builtin.AtomicOrder) i64 {
         _ = order;
-        return @bitCast(swapBits(&self.bits, @bitCast(v)));
+        return @bitCast(updateBits(&self.bits, .swap, @bitCast(v)));
     }
 
     pub fn fetchSub(self: *AtomicI64, v: i64, order: std.builtin.AtomicOrder) i64 {
         _ = order;
-        return @bitCast(subBits(&self.bits, @bitCast(v)));
+        return @bitCast(updateBits(&self.bits, .sub, @bitCast(v)));
     }
 };
 
@@ -163,7 +163,7 @@ test "CapturedOnceI64 captures once and keeps all 64 bits" {
     try std.testing.expectEqual(@as(i64, -2), neg.read());
 }
 
-/// `u64` twin of `AtomicI64`, for bit-stored f64 fields.
+/// `u64` twin of `AtomicI64`, for bit-stored f64 fields and packed keys.
 pub const AtomicU64 = struct {
     bits: Bits = .{},
 
@@ -176,20 +176,47 @@ pub const AtomicU64 = struct {
         _ = order;
         self.bits.storeBits(v);
     }
+
+    pub fn cmpxchgWeak(self: *AtomicU64, expected: u64, new_value: u64, success_order: std.builtin.AtomicOrder, failure_order: std.builtin.AtomicOrder) ?u64 {
+        _ = success_order;
+        _ = failure_order;
+        // Weak CAS as a load + conditional store under the same seq lock
+        // updateBits takes: a concurrent writer bumps the generation, so
+        // the expected check inside the lock never stores over a value
+        // that changed after the load. Spurious failure (null return
+        // shape is success-with-actual) is not offered: callers loop on
+        // a non-null return, so returning the observed value here lets
+        // them retry.
+        const gen = self.bits.claimWrite();
+        const old = self.bits.readHalves();
+        if (old != expected) {
+            self.bits.seq.store(gen + 2, .release);
+            return old;
+        }
+        self.bits.writeHalves(new_value);
+        self.bits.seq.store(gen + 2, .release);
+        return null;
+    }
+
+    /// True when this call claimed the value (the key was absent); false
+    /// when it already held `v`. Spins under contention like `store`.
+    pub fn claim(self: *AtomicU64, v: u64) bool {
+        const gen = self.bits.claimWrite();
+        const old = self.bits.readHalves();
+        if (old == v) {
+            self.bits.seq.store(gen + 2, .release);
+            return false;
+        }
+        self.bits.writeHalves(v);
+        self.bits.seq.store(gen + 2, .release);
+        return true;
+    }
 };
 
-fn swapBits(self: *Bits, v: u64) u64 {
+fn updateBits(self: *Bits, op: enum { swap, sub }, v: u64) u64 {
     const gen = self.claimWrite();
     const old = self.readHalves();
-    self.writeHalves(v);
-    self.seq.store(gen + 2, .release);
-    return old;
-}
-
-fn subBits(self: *Bits, v: u64) u64 {
-    const gen = self.claimWrite();
-    const old = self.readHalves();
-    self.writeHalves(old -% v);
+    self.writeHalves(if (op == .swap) v else old -% v);
     self.seq.store(gen + 2, .release);
     return old;
 }
@@ -205,4 +232,24 @@ test "split halves round-trip and RMW" {
     var b: AtomicU64 = .{};
     b.store(0xFFFF_FFFF_0000_0001, .release);
     try std.testing.expectEqual(@as(u64, 0xFFFF_FFFF_0000_0001), b.load(.acquire));
+}
+
+test "AtomicU64 load/store round-trip and cmpxchgWeak failure arm" {
+    // A store that never lands, or a compare-exchange that always
+    // reports success, reads back a stale value: MIDI times and the
+    // volume fade key ride on these, so pin the round-trip and the
+    // wrong-expected arm (reports the actual value, stores nothing)
+    // alongside the success arm (stores, reports null).
+    var v: AtomicU64 = .{};
+    try std.testing.expectEqual(@as(u64, 0), v.load(.acquire));
+    v.store(0xDEAD_BEEF_CAFE_F00D, .release);
+    try std.testing.expectEqual(@as(u64, 0xDEAD_BEEF_CAFE_F00D), v.load(.acquire));
+    try std.testing.expectEqual(@as(?u64, 0xDEAD_BEEF_CAFE_F00D), v.cmpxchgWeak(0, 42, .acq_rel, .acquire));
+    try std.testing.expectEqual(@as(u64, 0xDEAD_BEEF_CAFE_F00D), v.load(.acquire));
+    try std.testing.expectEqual(@as(?u64, null), v.cmpxchgWeak(0xDEAD_BEEF_CAFE_F00D, 42, .acq_rel, .acquire));
+    try std.testing.expectEqual(@as(u64, 42), v.load(.acquire));
+    // claim: first caller wins the key, second sees it already held.
+    try std.testing.expect(v.claim(99));
+    try std.testing.expect(!v.claim(99));
+    try std.testing.expectEqual(@as(u64, 99), v.load(.acquire));
 }

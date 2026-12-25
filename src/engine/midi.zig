@@ -4,15 +4,26 @@
 
 const std = @import("std");
 const root = @import("../root.zig");
-const ma = root.ma;
-const tsf = root.tsf;
-const log = root.log;
-const fs_compat = root.fs_compat;
-const io = root.io;
+const ma = @import("ma_c");
+const tsf = @import("tsf_c");
+const log = @import("../utils/logger.zig").log;
+const io: std.Io = std.Io.Threaded.global_single_threaded.io();
 const testing = std.testing;
 const xmidi = @import("xmidi.zig");
 const mss_math = @import("../utils/mss_math.zig");
 const saturate = @import("../utils/saturate.zig");
+// Leaf imports taken by path, not through the root hub (root.zig's
+// limits.zig pattern): these leaves import only std and their siblings.
+const fs_compat = @import("../utils/fs_compat.zig");
+const maResultDescription = @import("../utils/ma_result.zig").maResultDescription;
+const limits = @import("../utils/limits.zig");
+const atomic64 = @import("../utils/atomic64.zig");
+const alloc_mod = @import("../utils/allocator.zig");
+const file_io = @import("../utils/file_io.zig");
+// MsPosition owner (filter.zig pattern): taken from digital.zig directly,
+// not through the root hub's Sample alias, so the one MsPosition type is
+// shared without routing the sibling import through root.zig.
+const digital = @import("digital.zig");
 
 // tml_message lays its parameter union out as two bytes at offsets 6 and 7
 // (key/control/program over velocity/control_value, pitch_bend the u16 over
@@ -61,9 +72,13 @@ fn tmlPitchBend(m: *tsf.tml_message) u16 {
 /// value: the table is built by the same `@floatFromInt(v) / 127.0` in
 /// `f32`, so a lookup returns those bits verbatim instead of dividing per
 /// note. (A stored reciprocal would change bits: 14 of 256 values differ.)
+/// MIDI data bytes are 7-bit (0..127), so a byte above 127 clamps at full
+/// gain instead of scaling past unity (255 -> 2.0). `pub` for the
+/// channel-voice entry point in api/midi.zig, whose note-on divided per
+/// call with the same `@min(b2,127)/127.0` the table holds bit for bit.
 pub const velocityGain: [256]f32 = blk: {
     var table: [256]f32 = undefined;
-    for (&table, 0..) |*g, v| g.* = @as(f32, @floatFromInt(@as(u8, @intCast(v)))) / 127.0;
+    for (&table, 0..) |*g, v| g.* = @as(f32, @floatFromInt(@as(u8, @min(v, 127)))) / 127.0;
     break :blk table;
 };
 
@@ -77,7 +92,7 @@ fn platformNowNs() i64 {
 /// drains (parked in a callback) must stop here; past it the displaced bank
 /// is closed by the swapping call instead of queued. A live swap queue holds
 /// the banks of at most a few in-flight swaps.
-pub const max_pending_bank_closes: usize = 16;
+const max_pending_bank_closes: usize = 16;
 
 pub const MidiDriver = struct {
     allocator: std.mem.Allocator,
@@ -219,13 +234,19 @@ pub const MidiDriver = struct {
         // the lock across the wait deadlocks (render blocks on the mutex, this
         // thread on the render's claim).
         self.soundfont_mutex.lockUncancelable(io);
+        const displaced = self.publishSoundfontLocked(next, next_owned);
+        self.soundfont_mutex.unlock(io);
+        self.closeWhenIdle(displaced);
+    }
+
+    /// Publish under `soundfont_mutex` (held by the caller); returns the
+    /// displaced owned bank to close once in-flight renders finish.
+    fn publishSoundfontLocked(self: *MidiDriver, next: ?*tsf.tsf, next_owned: bool) ?*tsf.tsf {
         const previous = @atomicLoad(?*tsf.tsf, &self.soundfont, .acquire);
         const previous_owned = self.owns_soundfont;
         @atomicStore(?*tsf.tsf, &self.soundfont, next, .release);
         self.owns_soundfont = next_owned;
-        const displaced: ?*tsf.tsf = if (previous != next and previous_owned) previous else null;
-        self.soundfont_mutex.unlock(io);
-        self.closeWhenIdle(displaced);
+        return if (previous != next and previous_owned) previous else null;
     }
 
     /// Close `candidate` (and any bank an earlier swap could not close) once no
@@ -354,13 +375,29 @@ pub const MidiDriver = struct {
     /// load, not a repeat. The reported size goes too: AIL_DLS_get_info returns
     /// it unconditionally, so a stale length would report an unloaded bank's
     /// size whenever the new one's cannot be read.
-    pub fn clearSoundfontSource(self: *MidiDriver) void {
+    /// Caller holds `soundfont_mutex`; the load/unload paths publish and
+    /// clear in one hold instead.
+    fn clearSoundfontSourceLocked(self: *MidiDriver) void {
         if (self.soundfont_path) |p| self.allocator.free(p);
         self.soundfont_path = null;
         self.soundfont_image_ptr = 0;
         self.soundfont_image_size = 0;
         self.soundfont_size_bytes = 0;
         self.soundfont_refs = 0;
+    }
+
+    pub fn clearSoundfontSource(self: *MidiDriver) void {
+        self.soundfont_mutex.lockUncancelable(io);
+        defer self.soundfont_mutex.unlock(io);
+        self.clearSoundfontSourceLocked();
+    }
+
+    /// The loaded bank's recorded size, read under the mutex that guards it,
+    /// so AIL_DLS_get_info cannot tear against a concurrent load/unload.
+    pub fn soundfontSize(self: *MidiDriver) u32 {
+        self.soundfont_mutex.lockUncancelable(io);
+        defer self.soundfont_mutex.unlock(io);
+        return self.soundfont_size_bytes;
     }
 
     /// The bank already loaded from `filename` (resolved as loadSoundfont
@@ -377,7 +414,7 @@ pub const MidiDriver = struct {
         const resolved = fs_compat.maybeResolveCaseInsensitivePath(filename, &resolved_buf) orelse filename;
         // A match keeps the bank: the earlier load's handle is still live.
         const p = self.soundfont_path orelse return null;
-        if (!std.mem.eql(u8, p, resolved)) return null;
+        if (!fs_compat.pathEql(p, resolved)) return null;
         return self.currentSoundfont();
     }
 
@@ -386,6 +423,8 @@ pub const MidiDriver = struct {
     /// reading, so a second load neither rereads the file nor closes the bank
     /// the game holds and returns a second copy.
     pub fn retainSoundfontForFile(self: *MidiDriver, filename: []const u8) ?*anyopaque {
+        self.soundfont_mutex.lockUncancelable(io);
+        defer self.soundfont_mutex.unlock(io);
         const sf = self.soundfontFromFilename(filename) orelse return null;
         self.soundfont_refs += 1;
         return @ptrCast(sf);
@@ -396,6 +435,8 @@ pub const MidiDriver = struct {
     /// clears the record as it installs one.
     pub fn adoptSoundfontFilename(self: *MidiDriver, filename: []const u8) !void {
         const resolved = try fs_compat.dupeResolvedPathZ(self.allocator, filename);
+        self.soundfont_mutex.lockUncancelable(io);
+        defer self.soundfont_mutex.unlock(io);
         if (self.soundfont_path) |p| self.allocator.free(p);
         self.soundfont_path = resolved;
     }
@@ -404,6 +445,8 @@ pub const MidiDriver = struct {
     /// load of the same buffer is a repeat. Call after the bank is in place,
     /// since a load clears the record as it installs one.
     pub fn adoptSoundfontImage(self: *MidiDriver, data: [*c]const u8, size: u32) void {
+        self.soundfont_mutex.lockUncancelable(io);
+        defer self.soundfont_mutex.unlock(io);
         self.soundfont_image_ptr = @intFromPtr(data);
         self.soundfont_image_size = size;
     }
@@ -428,6 +471,8 @@ pub const MidiDriver = struct {
     /// this bank. Refs are untouched, so the bank still closes on the last
     /// matching unload.
     pub fn forgetSoundfontImage(self: *MidiDriver, data: [*c]const u8, size: u32) void {
+        self.soundfont_mutex.lockUncancelable(io);
+        defer self.soundfont_mutex.unlock(io);
         if (self.soundfont_image_ptr != @intFromPtr(data)) return;
         if (self.soundfont_image_size != size) return;
         self.soundfont_image_ptr = 0;
@@ -475,6 +520,11 @@ pub const MidiDriver = struct {
             const size: usize = std.mem.readInt(u32, image[pos + 4 ..][0..4], .little);
             const body = pos + 8;
             if (body +| size > riff_end) break;
+            // A LIST smaller than its 4-byte type is refused, not skipped:
+            // tsf subtracts the type from the size (underflow) and walks the
+            // tables anyway, so skipping here validated different tables
+            // than tsf parsed. Refusing keeps the two walks on one image.
+            if (std.mem.eql(u8, id, "LIST") and size < 4) return false;
             if (std.mem.eql(u8, id, "LIST") and size >= 4 and std.mem.eql(u8, image[body..][0..4], "sdta") and smpl_samples == null) {
                 var sub = body + 4;
                 const sub_end = body + size;
@@ -487,7 +537,11 @@ pub const MidiDriver = struct {
                         smpl_samples = @intCast(sub_size / 2);
                         break;
                     }
-                    sub += 8 + sub_size + (sub_size & 1);
+                    // No RIFF word-alignment pad: tsf's walk advances by the
+                    // declared size alone, so mirroring it keeps this
+                    // validator on the tables tsf actually parses. An odd
+                    // chunk desyncs both walks together (tsf then refuses).
+                    sub += 8 + sub_size;
                 }
             }
             if (std.mem.eql(u8, id, "LIST") and size >= 4 and std.mem.eql(u8, image[body..][0..4], "pdta")) {
@@ -500,14 +554,19 @@ pub const MidiDriver = struct {
                     if (sub_body +| sub_size > sub_end) break;
                     const payload = image[sub_body .. sub_body + sub_size];
                     if (std.mem.eql(u8, sub_id, "phdr")) phdr = .{ .data = payload, .seen = true } else if (std.mem.eql(u8, sub_id, "pbag")) pbag = .{ .data = payload, .seen = true } else if (std.mem.eql(u8, sub_id, "pgen")) pgen = .{ .data = payload, .seen = true } else if (std.mem.eql(u8, sub_id, "inst")) inst = .{ .data = payload, .seen = true } else if (std.mem.eql(u8, sub_id, "ibag")) ibag = .{ .data = payload, .seen = true } else if (std.mem.eql(u8, sub_id, "igen")) igen = .{ .data = payload, .seen = true } else if (std.mem.eql(u8, sub_id, "shdr")) shdr = .{ .data = payload, .seen = true };
-                    sub += 8 + sub_size + (sub_size & 1);
+                    sub += 8 + sub_size;
                 }
             }
-            pos += 8 + size + (size & 1);
+            pos += 8 + size;
         }
         // tsf builds presets only when every indexed table exists and reads
         // only whole-record tables, so it refuses a missing or ragged table
         // itself. pmod and imod are never dereferenced, so not required.
+        // A zero-record table is not refused by tsf: it mallocs zero bytes
+        // and walks bag/gen/index chains from the result (phdr alone is
+        // saved by its `phdrNum < 1` check), so each table must hold at
+        // least its terminal record; the count check below refuses zero
+        // wherever every table is present.
         const Table = struct {
             data: []const u8,
             rec_size: usize,
@@ -532,7 +591,13 @@ pub const MidiDriver = struct {
         var counts: [required.len]usize = undefined;
         for (required, 0..) |t, i| {
             counts[i] = t.count() orelse return true;
-            if (counts[i] == 0) return true;
+        }
+        // Zero records in any table: tsf mallocs zero bytes for it and
+        // walks chains from the result, so refuse here like the zero phdr
+        // the existing test covers (tsf's phdr-only guard does not cover
+        // pbag/pgen/inst/ibag/igen/shdr).
+        for (counts) |c| {
+            if (c == 0) return false;
         }
         const phdr_t = required[0];
         const pbag_t = required[1];
@@ -573,12 +638,15 @@ pub const MidiDriver = struct {
         if (!IndexChain.ok(inst_t, n_inst, 20, n_ibag)) return false;
         if (!IndexChain.ok(ibag_t, n_ibag, 0, n_igen + 1)) return false;
         // The two generator operands tsf turns into table lookups. It bounds
-        // Instrument itself but not sample (the read above).
+        // Instrument itself but not sample (the read above). Both must name
+        // a real record, not the terminal one: tsf reads the record after
+        // the named one (`pinst[1].instBagNdx`, `nextShdr`) without a check,
+        // so a terminal operand dereferences one record past the table.
         for (0..n_pgen) |r| {
-            if (pgen_t.u16at(r, 0) == 41 and pgen_t.u16at(r, 2) >= n_inst) return false;
+            if (pgen_t.u16at(r, 0) == 41 and pgen_t.u16at(r, 2) >= n_inst - 1) return false;
         }
         for (0..n_igen) |r| {
-            if (igen_t.u16at(r, 0) == 53 and igen_t.u16at(r, 2) >= n_shdr) return false;
+            if (igen_t.u16at(r, 0) == 53 and igen_t.u16at(r, 2) >= n_shdr - 1) return false;
         }
         // Sample extents tsf trusts at render time. Its region fixup adds a
         // sample's start/end/loop offsets to the zone's address generators
@@ -589,9 +657,15 @@ pub const MidiDriver = struct {
         // `end++` makes even `count - 1` read past), and a negative address
         // offset wraps the start below zero into a wild read. So bound every
         // non-terminal sample header to the `smpl` data less the two samples
-        // that step needs, and the signed address offsets likewise. tsf
-        // refuses a bank with no `smpl` chunk itself, so its headers are left
-        // alone.
+        // that step needs in signed arithmetic, and validate each region
+        // tsf would build (preset zone x instrument zone, global zones
+        // included) with every address offset from both levels summed the
+        // way tsf sums them (preset gens merged over instrument gens,
+        // coarse forms shifted by 15). Summing matters: a preset offset
+        // and an instrument offset can each stay inside the samples alone
+        // and together wrap the start below zero, and a coarse unit is
+        // 32768 samples. tsf refuses a bank with no `smpl` chunk itself,
+        // so its headers are left alone.
         if (smpl_samples) |n_smpl| {
             const u32at = struct {
                 fn f(t: Table, record: usize, off: usize) u32 {
@@ -606,23 +680,114 @@ pub const MidiDriver = struct {
                 if (n_smpl < 2 or start > n_smpl - 2 or end > n_smpl - 2) return false;
                 if (end_loop != 0 and (start_loop > end or end_loop > end)) return false;
             }
-            for (0..n_igen) |r| {
-                switch (igen_t.u16at(r, 0)) {
-                    // Start/End/StartLoop/EndLoop address offsets: signed
-                    // amounts added to the sample header in unsigned math.
-                    0, 1, 2, 3 => {
-                        const amt: i16 = @bitCast(igen_t.u16at(r, 2));
-                        // Shdr fields are at most n_smpl - 2 (checked above
-                        // for every nameable sample), so bound the offset's
-                        // magnitude by that: a larger negative wraps the
-                        // unsigned sum past the buffer, a larger positive
-                        // pushes an inside start past the clamped end into
-                        // the interpolation read.
-                        const bound: i64 = @as(i64, @intCast(n_smpl)) - 2;
-                        const amt64: i64 = amt;
-                        if (amt64 < -bound or amt64 > bound) return false;
-                    },
-                    else => {},
+            // Per-region summed validation, mirroring tsf's preset walk with
+            // the same global-zone rule (a preset/instrument's first bag is
+            // global when it holds more than one bag and its first bag has
+            // no Instrument/SampleID generator). Each generator list is
+            // applied with tsf's `amount != 0` gate: a zero amount applies
+            // nothing, so it cannot move an extent.
+            const bound: i64 = @as(i64, @intCast(n_smpl)) - 2;
+            const Offsets = struct { start: i64 = 0, end: i64 = 0, loop_start: i64 = 0, loop_end: i64 = 0 };
+            const applyGens = struct {
+                fn f(table: Table, first: usize, last: usize, out: *Offsets) void {
+                    for (first..last) |r| {
+                        const raw = table.u16at(r, 2);
+                        if (raw == 0) continue;
+                        const amt_signed: i16 = @bitCast(raw);
+                        const amt: i64 = amt_signed;
+                        switch (table.u16at(r, 0)) {
+                            0 => out.start += amt,
+                            1 => out.end += amt,
+                            2 => out.loop_start += amt,
+                            3 => out.loop_end += amt,
+                            4 => out.start += amt << 15,
+                            12 => out.end += amt << 15,
+                            45 => out.loop_start += amt << 15,
+                            50 => out.loop_end += amt << 15,
+                            else => {},
+                        }
+                    }
+                }
+            }.f;
+            const findGen = struct {
+                fn f(table: Table, first: usize, last: usize, oper: u16) ?u16 {
+                    for (first..last) |r| {
+                        if (table.u16at(r, 0) == oper) return table.u16at(r, 2);
+                    }
+                    return null;
+                }
+            }.f;
+            for (0..n_phdr - 1) |p| {
+                const p_bag_lo: usize = phdr_t.u16at(p, 24);
+                const p_bag_hi: usize = phdr_t.u16at(p + 1, 24);
+                var p_off = Offsets{};
+                var p_from = p_bag_lo;
+                if (p_bag_hi -| p_bag_lo > 1 and findGen(pgen_t, pbag_t.u16at(p_bag_lo, 0), pbag_t.u16at(p_bag_lo + 1, 0), 41) == null) {
+                    applyGens(pgen_t, pbag_t.u16at(p_bag_lo, 0), pbag_t.u16at(p_bag_lo + 1, 0), &p_off);
+                    p_from = p_bag_lo + 1;
+                }
+                var pb = p_from;
+                while (pb < p_bag_hi) : (pb += 1) {
+                    const pg_lo: usize = pbag_t.u16at(pb, 0);
+                    const pg_hi: usize = pbag_t.u16at(pb + 1, 0);
+                    const inst_idx = findGen(pgen_t, pg_lo, pg_hi, 41) orelse continue;
+                    if (inst_idx >= n_inst - 1) continue;
+                    var zone = p_off;
+                    applyGens(pgen_t, pg_lo, pg_hi, &zone);
+                    const i_bag_lo: usize = inst_t.u16at(inst_idx, 20);
+                    const i_bag_hi: usize = inst_t.u16at(inst_idx + 1, 20);
+                    var i_off = Offsets{};
+                    var i_from = i_bag_lo;
+                    if (i_bag_hi -| i_bag_lo > 1 and findGen(igen_t, ibag_t.u16at(i_bag_lo, 0), ibag_t.u16at(i_bag_lo + 1, 0), 53) == null) {
+                        applyGens(igen_t, ibag_t.u16at(i_bag_lo, 0), ibag_t.u16at(i_bag_lo + 1, 0), &i_off);
+                        i_from = i_bag_lo + 1;
+                    }
+                    var ib = i_from;
+                    while (ib < i_bag_hi) : (ib += 1) {
+                        const ig_lo: usize = ibag_t.u16at(ib, 0);
+                        const ig_hi: usize = ibag_t.u16at(ib + 1, 0);
+                        const shdr_idx = findGen(igen_t, ig_lo, ig_hi, 53) orelse continue;
+                        if (shdr_idx >= n_shdr - 1) continue;
+                        var total = zone;
+                        total.start += i_off.start;
+                        total.end += i_off.end;
+                        total.loop_start += i_off.loop_start;
+                        total.loop_end += i_off.loop_end;
+                        applyGens(igen_t, ig_lo, ig_hi, &total);
+                        const sh = required[6];
+                        const s0: i64 = @intCast(std.mem.readInt(u32, sh.data[shdr_idx * 46 + 20 ..][0..4], .little));
+                        const e0: i64 = @intCast(std.mem.readInt(u32, sh.data[shdr_idx * 46 + 24 ..][0..4], .little));
+                        const sl0: i64 = @intCast(std.mem.readInt(u32, sh.data[shdr_idx * 46 + 28 ..][0..4], .little));
+                        const el0: i64 = @intCast(std.mem.readInt(u32, sh.data[shdr_idx * 46 + 32 ..][0..4], .little));
+                        const start = s0 + total.start;
+                        const end = e0 + total.end;
+                        if (start < 0 or start > bound or end < 0 or end > bound) return false;
+                        // tsf reads a summed end of zero as "the whole
+                        // converted buffer" (`end = fontSampleCount`), and
+                        // its interpolation step then reads one float past
+                        // that allocation. An empty extent refuses.
+                        if (end == 0) return false;
+                        // tsf's loop fixup, in its unsigned arithmetic:
+                        // region.start is already in bounds by the check
+                        // above. Loop adjustment applies only when the
+                        // named end_loop header field is nonzero (tsf
+                        // compares the sample header's loop end there);
+                        // tsf clamps loop_end to end and loop_start to
+                        // end_loop, then render reads within
+                        // [start, end] when a loop-start lands before the
+                        // region start in unsigned math it wraps past end.
+                        if (el0 != 0) {
+                            const ls: i64 = sl0 + total.loop_start;
+                            const le: i64 = el0 + total.loop_end;
+                            if (ls < 0 or le < 0) return false;
+                            const le_clamped: i64 = @min(le, @min(end, bound));
+                            if (le_clamped < start) {
+                                if (ls >= start) return false;
+                            } else if (ls < start or ls > le_clamped) {
+                                return false;
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -630,8 +795,23 @@ pub const MidiDriver = struct {
     }
 
     pub fn loadSoundfont(self: *MidiDriver, filename: []const u8) !void {
+        // The repeat check, the tsf load and the install run in one hold, so
+        // concurrent repeat loads cannot each pass the check and load a
+        // second bank (the first install then records refs=1 under the
+        // second, leaking it). The displaced close waits outside: it locks
+        // again and may wait on renders.
+        self.soundfont_mutex.lockUncancelable(io);
+        const displaced = self.loadSoundfontLocked(filename) catch |err| {
+            self.soundfont_mutex.unlock(io);
+            return err;
+        };
+        self.soundfont_mutex.unlock(io);
+        self.closeWhenIdle(displaced);
+    }
+
+    fn loadSoundfontLocked(self: *MidiDriver, filename: []const u8) !?*tsf.tsf {
         const path_z = try fs_compat.dupeResolvedPathZ(self.allocator, filename);
-        const already = if (self.soundfont_path) |p| std.mem.eql(u8, p, path_z) and self.currentSoundfont() != null else false;
+        const already = if (self.soundfont_path) |p| fs_compat.pathEql(p, path_z) and self.currentSoundfont() != null else false;
         if (already) {
             // Already loaded: keep the bank. Replacing it would close the
             // handle the game holds, costing one dangling handle and a second
@@ -639,7 +819,7 @@ pub const MidiDriver = struct {
             log("loadSoundfont: '{s}' is already loaded; the bank in place is kept\n", .{filename});
             self.allocator.free(path_z);
             self.soundfont_refs += 1;
-            return;
+            return null;
         }
         // Read here, not via tsf_load_filename: its fopen reads the name in
         // the process ANSI code page on Windows, so a bank under
@@ -648,12 +828,12 @@ pub const MidiDriver = struct {
         // takes the library's UTF-8 path and opens it as UTF-16;
         // tsf_load_memory keeps the bytes only during the load, so the buffer
         // is freed on the way out.
-        const image = root.readWholeFile(path_z) catch |err| {
+        const image = file_io.readWholeFile(path_z) catch |err| {
             log("loadSoundfont: cannot read '{s}' ({any})\n", .{ filename, err });
             self.allocator.free(path_z);
             return error.SoundFontLoadFailed;
         };
-        defer root.global_allocator.free(image);
+        defer alloc_mod.global_allocator.free(image);
         // tsf_load_memory takes a C `int`; a larger bank cannot go through
         // it, and truncating would hand tsf a header without its chunks.
         if (image.len > std.math.maxInt(c_int)) {
@@ -670,31 +850,48 @@ pub const MidiDriver = struct {
         // leaves the driver playing the previous soundfont, not silent.
         const loaded = tsf.tsf_load_memory(image.ptr, @intCast(image.len));
         if (loaded == null) {
+            log("loadSoundfont: tsf_load_memory rejected '{s}' ({d} bytes); the previous bank stays loaded\n", .{ filename, image.len });
             self.allocator.free(path_z);
             return error.SoundFontLoadFailed;
         }
         self.adoptOutputRate();
         // Configure before publishing: a render the moment the swap lands
         // reads the output format, so setting it afterwards races that render.
-        tsf.tsf_set_output(loaded, tsf.TSF_STEREO_INTERLEAVED, @intCast(self.sample_rate.load(.acquire)), 0);
-        self.swapSoundfont(loaded, true);
-        self.clearSoundfontSource();
+        tsf.tsf_set_output(loaded, tsf.TSF_STEREO_INTERLEAVED, saturate.satI32(@floatFromInt(self.sample_rate.load(.acquire))), 0);
+        const displaced = self.publishSoundfontLocked(loaded, true);
+        self.clearSoundfontSourceLocked();
         self.soundfont_path = path_z;
         self.soundfont_refs = 1;
         // AIL_DLS_get_info reports the image size; record it rather than
         // re-stat the file. `image.len` is already within readWholeFile's
         // cap; the u32 clamp is the only step a stat length would need.
         self.soundfont_size_bytes = @intCast(@min(image.len, @as(usize, std.math.maxInt(u32))));
+        return displaced;
     }
 
     /// Load a DLS/SF2 image, or return the bank already loaded from this
     /// buffer. The first load's handle stays live, so a retried memory load
     /// cannot leave the game holding a closed one.
     pub fn loadSoundfontImage(self: *MidiDriver, data: [*c]const u8, size: u32) !*tsf.tsf {
+        // As in loadSoundfont: one hold covers the repeat check, the tsf
+        // load and the install; the displaced close waits outside it.
+        self.soundfont_mutex.lockUncancelable(io);
+        const installed = self.loadSoundfontImageLocked(data, size) catch |err| {
+            self.soundfont_mutex.unlock(io);
+            return err;
+        };
+        self.soundfont_mutex.unlock(io);
+        self.closeWhenIdle(installed.displaced);
+        return installed.bank;
+    }
+
+    const InstalledBank = struct { bank: *tsf.tsf, displaced: ?*tsf.tsf };
+
+    fn loadSoundfontImageLocked(self: *MidiDriver, data: [*c]const u8, size: u32) !InstalledBank {
         if (self.soundfontFromImage(data, size)) |sf| {
             log("loadSoundfontImage: this image is already loaded; the bank in place is kept\n", .{});
             self.soundfont_refs += 1;
-            return sf;
+            return .{ .bank = sf, .displaced = null };
         }
         // C `int` length limit, as in loadSoundfont.
         if (size > std.math.maxInt(c_int)) {
@@ -704,8 +901,8 @@ pub const MidiDriver = struct {
         // The file path is bounded by readWholeFile's cap; the memory path
         // took a bare size with no cap, so a caller-sized image of any
         // length reached tsf. Same bound, checked before tsf reads it.
-        if (@as(u64, size) > root.max_file_load_bytes) {
-            log("loadSoundfontImage: image is {d} bytes, past the {d}-byte image cap\n", .{ size, root.max_file_load_bytes });
+        if (@as(u64, size) > limits.max_file_load_bytes) {
+            log("loadSoundfontImage: image is {d} bytes, past the {d}-byte image cap\n", .{ size, limits.max_file_load_bytes });
             return error.SoundFontLoadFailed;
         }
         if (!validateSf2Hydra(data[0..size])) {
@@ -713,21 +910,25 @@ pub const MidiDriver = struct {
             return error.SoundFontLoadFailed;
         }
         const loaded = tsf.tsf_load_memory(data, @intCast(size));
-        if (loaded == null) return error.SoundFontLoadFailed;
+        if (loaded == null) {
+            log("loadSoundfontImage: tsf_load_memory rejected the {d}-byte image; the previous bank stays loaded\n", .{size});
+            return error.SoundFontLoadFailed;
+        }
         const bank = loaded.?;
         // Adopt the rate as the file path does: the data source hands frames
         // at self.sample_rate, so a fixed 44100 played a 22050 Hz device at
         // half speed. Set before publishing, as in the file path.
         self.adoptOutputRate();
-        tsf.tsf_set_output(bank, tsf.TSF_STEREO_INTERLEAVED, @intCast(self.sample_rate.load(.acquire)), 0);
-        self.swapSoundfont(bank, true);
-        self.clearSoundfontSource();
-        self.adoptSoundfontImage(data, size);
+        tsf.tsf_set_output(bank, tsf.TSF_STEREO_INTERLEAVED, saturate.satI32(@floatFromInt(self.sample_rate.load(.acquire))), 0);
+        const displaced = self.publishSoundfontLocked(bank, true);
+        self.clearSoundfontSourceLocked();
+        self.soundfont_image_ptr = @intFromPtr(data);
+        self.soundfont_image_size = size;
         self.soundfont_refs = 1;
         // `size` is already u32, recorded verbatim; the file path records the
         // same number from the image it read.
         self.soundfont_size_bytes = size;
-        return bank;
+        return .{ .bank = bank, .displaced = displaced };
     }
 
     /// Take the output rate from the open playback device, if any. A
@@ -753,21 +954,36 @@ pub const MidiDriver = struct {
 
     pub fn unloadDLS(self: *MidiDriver, bank: *anyopaque) void {
         const sf: *tsf.tsf = @ptrCast(@alignCast(bank));
-        if (self.currentSoundfont()) |current_sf| {
-            if (current_sf == sf) {
-                // An unanswered load keeps the bank: the game may still hold
-                // the first load's handle.
-                if (self.soundfont_refs > 1) {
-                    self.soundfont_refs -= 1;
-                    return;
-                }
-                self.swapSoundfont(null, true);
-                self.clearSoundfontSource();
-                // AIL_DLS_get_info reports the size unconditionally, so a
-                // released bank must not keep reporting its length.
-                self.soundfont_size_bytes = 0;
+        // Check, decrement-or-clear and publish in one hold, so a repeat
+        // load cannot take a reference (or install a replacement) between
+        // the check and the swap; the close itself runs after the unlock,
+        // as in `swapSoundfont`.
+        self.soundfont_mutex.lockUncancelable(io);
+        var displaced: ?*tsf.tsf = null;
+        var close_outside = false;
+        if (self.currentSoundfont() == sf) {
+            // An unanswered load keeps the bank: the game may still hold
+            // the first load's handle.
+            if (self.soundfont_refs > 1) {
+                self.soundfont_refs -= 1;
+            } else {
+                self.clearSoundfontSourceLocked();
+                displaced = self.publishSoundfontLocked(null, true);
+                close_outside = true;
             }
         }
+        self.soundfont_mutex.unlock(io);
+        if (close_outside) self.closeWhenIdle(displaced);
+    }
+
+    /// Drop the bank and its source record in one hold, so a repeat load
+    /// racing the unload cannot interleave between the swap and the clear.
+    pub fn unloadAllSoundfont(self: *MidiDriver) void {
+        self.soundfont_mutex.lockUncancelable(io);
+        self.clearSoundfontSourceLocked();
+        const displaced = self.publishSoundfontLocked(null, true);
+        self.soundfont_mutex.unlock(io);
+        self.closeWhenIdle(displaced);
     }
 };
 
@@ -780,6 +996,16 @@ var locked_channels_mutex: std.Io.Mutex = .init;
 pub fn lockChannel(owner: *anyopaque) i32 {
     locked_channels_mutex.lockUncancelable(io);
     defer locked_channels_mutex.unlock(io);
+    // A repeat lock by an owner that already holds a channel is the same
+    // logical operation (a retry or double lock during init): return the
+    // held channel instead of allocating a second one. Without this a
+    // retried setup could claim all 15 lockable channels for one driver,
+    // after which every other driver's lock answers -1 for the process
+    // life. Checked first under the same lock, so two racing repeat locks
+    // still claim at most one slot.
+    for (&locked_channels, 0..) |*slot, i| {
+        if (slot.* == owner) return @intCast(i);
+    }
     for (&locked_channels, 0..) |*slot, i| {
         if (i == 9) continue;
         if (slot.* == null) {
@@ -894,6 +1120,11 @@ pub const Sequence = struct {
     // would be read from freed memory). Every walk skips orphaned entries, so
     // a stale driver address is never compared against a live one.
     orphaned: bool = false,
+    // Whether the sequence was playing when the close orphaned it: set under
+    // state_mutex by stopAndUninit (the close path) before it clears
+    // is_playing, read by status() without the lock, so SEQ_PLAYINGBUTRELEASED
+    // survives the stop the close performs.
+    was_playing_at_close: std.atomic.Value(bool) = .init(false),
     midi: ?*tsf.tml_message = null,
     current_msg: ?*tsf.tml_message = null,
     // Playback clock and duration, bit-stored atomically: onRead advances
@@ -905,8 +1136,8 @@ pub const Sequence = struct {
     // with the audio thread's advances too.
     // Split-halves atomics, not std.atomic.Value(u64): the latter does not
     // compile for x86-windows (see utils/atomic64.zig).
-    time_ms_bits: root.atomic64.AtomicU64 = .{},
-    total_ms_bits: root.atomic64.AtomicU64 = .{},
+    time_ms_bits: atomic64.AtomicU64 = .{},
+    total_ms_bits: atomic64.AtomicU64 = .{},
 
     // Playback flags are written under state_mutex but read without it (by
     // status() on the caller's thread and the root registry's active-sequence
@@ -928,6 +1159,16 @@ pub const Sequence = struct {
     // the game thread while getVolume reads from any thread, neither under
     // state_mutex.
     volume_bits: std.atomic.Value(u32) = .init(@as(u32, 0x3f800000)), // bits of 1.0f
+    // The faded setVolume currently running, packed (duration, target
+    // volume) into one atomic so concurrent duplicates claim it with a
+    // single compare-exchange and only the claimer arms the miniaudio
+    // fade: a repeat must not re-arm from the converged volume over the
+    // full duration again. 0 = no fade (ms > 0 always packs nonzero).
+    // Atomic, not mutex-guarded, like volume_bits: setVolume stays off
+    // state_mutex so a call from an audio-thread callback cannot deadlock.
+    // Split-halves atomic, not std.atomic.Value(u64): the latter does not
+    // compile for x86-windows / x86-linux (see utils/atomic64.zig).
+    volume_fade_key: atomic64.AtomicU64 = .{},
 
     tempo: i32 = 120,
     user_bpm: i32 = 0, // explicitly set by AIL_set_sequence_tempo (0 = follow MIDI file)
@@ -1042,7 +1283,7 @@ pub const Sequence = struct {
     }
 
     /// Fold an unsigned slot index into `0..user_data_slots`, the clamp
-    /// `root.userDataIndex` applies to the signed ABI value, so both land on
+    /// `mss_math.userDataIndex` applies to the signed ABI value, so both land on
     /// the same slot. `u32` because `userDataIndex` already folds the C ABI
     /// index; the clamp guards other callers.
     fn userDataSlotIndex(index: u32) usize {
@@ -1109,14 +1350,6 @@ pub const Sequence = struct {
         self.resyncBeatClockAt(self.timeMs());
     }
 
-    /// resyncBeatClock at a clock the caller already holds in a local (the
-    /// onRead render loop). The local must be re-stored before this runs for
-    /// other threads to see it, exactly as timeMs()/setTimeMs() would: this
-    /// helper reads nothing from the atomic, it only takes the value.
-    fn resyncBeatClockLocal(self: *Sequence, at_ms: f64) void {
-        self.resyncBeatClockAt(at_ms);
-    }
-
     /// Clamp a raw user/file BPM ratio to a range every consumer can divide
     /// by: games request extreme values. onRead guards the same lower bound
     /// inline on its render path.
@@ -1154,6 +1387,16 @@ pub const Sequence = struct {
                 self.tempo_ratio = 1.0;
             }
             self.tempo_fade_active = false;
+            return;
+        }
+        // A repeat of the fade already running (a retried or replayed
+        // AIL_set_sequence_tempo) is the same logical operation: rebasing
+        // from the current ratio and resetting elapsed would stretch the
+        // transition past the requested duration on every duplicate. Keep
+        // the running fade; a different target or duration is a new fade.
+        if (self.tempo_fade_active and self.user_bpm == target_bpm and
+            self.tempo_fade_duration_ms == @as(f64, @floatFromInt(duration_ms)))
+        {
             return;
         }
         self.user_bpm = target_bpm;
@@ -1211,12 +1454,16 @@ pub const Sequence = struct {
             .sound = undefined,
             .data_source = undefined,
         };
+        // A fresh handle starts at MDI_DEFAULT_VOLUME, not the field default
+        // 1.0: AIL_sequence_volume reads it before any set.
+        self.setVolume(root.mdiDefaultVolume(), 0);
 
         var config = ma.ma_data_source_config_init();
         config.vtable = &data_source_vtable;
 
         const result = ma.ma_data_source_init(&config, &self.data_source);
         if (result != ma.MA_SUCCESS) {
+            log("Sequence.init: ma_data_source_init failed ({d}: {s})\n", .{ result, maResultDescription(result) });
             driver.allocator.destroy(self);
             return error.DataSourceInitFailed;
         }
@@ -1295,10 +1542,22 @@ pub const Sequence = struct {
         // the tail branch, the EOF timestamp) use the local directly,
         // so no acquire load runs per note or per beat.
         var clock_ms: f64 = self.timeMs();
-        // Channel map snapshot for this callback: one load per slot instead
-        // of one per event. setChannelMap takes state_mutex (held here via
-        // tryLock for the whole callback), so no writer can change a slot
-        // mid-callback and every event resolves as before.
+        // Per-callback snapshots, one load per slot instead of one per event.
+        // Registration (api/midi.zig register_*_callback) writes
+        // prefix/trigger/sequence atomics without state_mutex, so that
+        // lock alone does not freeze them mid-callback: a callback
+        // re-registered by another thread (or from an earlier callback in
+        // this buffer) is picked up next buffer, the same one-buffer
+        // delay already documented for beat_callback in
+        // fireBeatCallbacksAt. setChannelMap does take state_mutex (held
+        // here via tryLock for the whole callback), so no writer can
+        // change a channel slot mid-callback and every event resolves as
+        // before.
+        const prefix_callback_raw = self.prefix_callback.load(.acquire);
+        const trigger_callback_raw = self.trigger_callback.load(.acquire);
+        const sequence_callback_raw = self.sequence_callback.load(.acquire);
+        const event_callback_raw = self.driver.event_callback.load(.acquire);
+        const timbre_callback_raw = self.driver.timbre_callback.load(.acquire);
         const phys_channels: [16]i32 = .{
             self.channel_map[0].load(.acquire),  self.channel_map[1].load(.acquire),
             self.channel_map[2].load(.acquire),  self.channel_map[3].load(.acquire),
@@ -1328,9 +1587,7 @@ pub const Sequence = struct {
                         tsf.TML_PROGRAM_CHANGE => {
                             const prog = tmlFirstByte(msg);
                             var allow: i32 = 1;
-                            // One load, one call: a second load could see an
-                            // unregister in between and call @ptrFromInt(0).
-                            const timbre_raw = self.driver.timbre_callback.load(.acquire);
+                            const timbre_raw = timbre_callback_raw;
                             if (timbre_raw != 0) {
                                 // AILTIMBRECB(HMDIDRIVER hmi, S32 bank, S32 patch)
                                 const cb: *const fn (?*anyopaque, i32, i32) callconv(.winapi) i32 = @ptrFromInt(timbre_raw);
@@ -1369,7 +1626,7 @@ pub const Sequence = struct {
                                         self.current_msg = top.start_msg;
                                         self.setTimeMs(top.start_time_ms);
                                         clock_ms = top.start_time_ms;
-                                        self.resyncBeatClockLocal(clock_ms);
+                                        self.resyncBeatClockAt(clock_ms);
                                         xmidi_jumped = true;
                                     } else {
                                         // count == 1: last pass, pop loop stack
@@ -1379,7 +1636,7 @@ pub const Sequence = struct {
                             } else if (ctrl == 112) {
                                 // XMIDI prefix event: notify game.
                                 // AILPREFIXCB: S32 cb(HSEQUENCE seq, S32 log, S32 data)
-                                const prefix_raw = self.prefix_callback.load(.acquire);
+                                const prefix_raw = prefix_callback_raw;
                                 if (prefix_raw != 0) {
                                     const cb: *const fn (*Sequence, i32, i32) callconv(.winapi) i32 = @ptrFromInt(prefix_raw);
                                     _ = cb(self, @intCast(val), @intCast(msg.*.channel));
@@ -1387,7 +1644,7 @@ pub const Sequence = struct {
                             } else if (ctrl == 119) {
                                 // XMIDI trigger marker: notify game.
                                 // AILTRIGGERCB: void cb(HSEQUENCE seq, S32 log, S32 data)
-                                const trigger_raw = self.trigger_callback.load(.acquire);
+                                const trigger_raw = trigger_callback_raw;
                                 if (trigger_raw != 0) {
                                     const cb: *const fn (*Sequence, i32, i32) callconv(.winapi) void = @ptrFromInt(trigger_raw);
                                     cb(self, @intCast(val), @intCast(msg.*.channel));
@@ -1402,7 +1659,7 @@ pub const Sequence = struct {
                                 _ = tsf.tsf_channel_midi_control(soundfont, phys_ch, ctrl, val);
                                 // AILEVENTCB(HMDIDRIVER hmi, HSEQUENCE seq, S32 status, S32 data_1, S32 data_2)
                                 // status = 0xB0 | logical channel for a control-change event.
-                                const event_raw = self.driver.event_callback.load(.acquire);
+                                const event_raw = event_callback_raw;
                                 if (event_raw != 0) {
                                     const cb: *const fn (?*anyopaque, ?*anyopaque, i32, i32, i32) callconv(.winapi) i32 = @ptrFromInt(event_raw);
                                     _ = cb(@ptrCast(self.driver), @ptrCast(self), 0xB0 | @as(i32, @intCast(msg.*.channel)), @intCast(ctrl), @intCast(val));
@@ -1454,11 +1711,12 @@ pub const Sequence = struct {
                 const remaining_f: f64 = @floatFromInt(framesRemaining);
                 tsf.tsf_render_float(soundfont, buffer + (@as(usize, @intCast(framesProcessed)) * 2), @intCast(@as(usize, @intCast(framesRemaining))), 0);
                 const realMsPost = remaining_f * msPerFrame;
-                // This chunk advances by the raw (unclamped) ratio after the
-                // fade, not the clamped product above.
+                // Advance by the same clamped effective rate as the event
+                // chunks above, so the tail clock cannot diverge from them
+                // when a fade drives the ratio below the 0.01 floor.
                 const fade_changed_post = self.advanceTempoFade(realMsPost);
                 framesProcessed += framesRemaining;
-                clock_ms += remaining_f * msPerFrame * self.tempo_ratio;
+                clock_ms += remaining_f * msPerFrame * @max(self.tempo_ratio, 0.01);
                 self.setTimeMs(clock_ms);
                 if (fade_changed_post) msPerFrameEffective = msPerFrame * @max(self.tempo_ratio, 0.01);
                 self.fireBeatCallbacksAt(clock_ms);
@@ -1471,7 +1729,7 @@ pub const Sequence = struct {
                 } else {
                     self.is_playing.store(false, .release);
                     self.is_done.store(true, .release);
-                    const seq_raw = self.sequence_callback.load(.acquire);
+                    const seq_raw = sequence_callback_raw;
                     if (seq_raw != 0) {
                         const cb: *const fn (*Sequence) callconv(.winapi) void = @ptrFromInt(seq_raw);
                         cb(self);
@@ -1485,9 +1743,14 @@ pub const Sequence = struct {
     }
 
     fn onSeek(pDataSource: ?*ma.ma_data_source, frameIndex: ma.ma_uint64) callconv(.c) ma.ma_result {
+        // As StreamSource.onSeek (stream_buffer.zig): the miniaudio sound
+        // seeks only to 0 on start (Sample.start/Sample3D.start in
+        // digital.zig); Sequence.start rewinds in place via
+        // resetToBeginning, so accept 0 and reject the rest. A nonzero
+        // frame target would need setMsPosition's replay, which runs
+        // under state_mutex on the game thread, not this vtable hook.
         _ = pDataSource;
-        _ = frameIndex;
-        return ma.MA_NOT_IMPLEMENTED;
+        return if (frameIndex == 0) ma.MA_SUCCESS else ma.MA_NOT_IMPLEMENTED;
     }
 
     fn onGetDataFormat(pDataSource: ?*ma.ma_data_source, pFormat: [*c]ma.ma_format, pChannels: [*c]ma.ma_uint32, pSampleRate: [*c]ma.ma_uint32, pChannelMap: [*c]ma.ma_channel, channelMapCap: usize) callconv(.c) ma.ma_result {
@@ -1502,14 +1765,26 @@ pub const Sequence = struct {
     }
 
     fn onGetCursor(pDataSource: ?*ma.ma_data_source, pCursor: ?*ma.ma_uint64) callconv(.c) ma.ma_result {
-        _ = pDataSource;
-        if (pCursor) |c| c.* = 0;
+        // Pointer arithmetic, not @fieldParentPtr: see onRead.
+        const self: *Sequence = @ptrFromInt(@intFromPtr(pDataSource.?) - @offsetOf(Sequence, "data_source"));
+        // Frames at the file tempo, the same clock onRead advances:
+        // timeMs / msPerFrame (msPerFrame = 1000/rate), so rate 0 reports 0.
+        if (pCursor) |c| {
+            const rate = self.driver.sample_rate.load(.acquire);
+            // Round (satU64 truncates): 1.9 ms at 44100 is 83.79 frames; the
+            // cursor flooring it disagrees with msPosition's rounded ms.
+            c.* = if (rate == 0) 0 else saturate.satU64(@round(self.timeMs() * @as(f64, @floatFromInt(rate)) / 1000.0));
+        }
         return ma.MA_SUCCESS;
     }
 
     fn onGetLength(pDataSource: ?*ma.ma_data_source, pLength: ?*ma.ma_uint64) callconv(.c) ma.ma_result {
-        _ = pDataSource;
-        if (pLength) |l| l.* = 0;
+        // Pointer arithmetic, not @fieldParentPtr: see onRead.
+        const self: *Sequence = @ptrFromInt(@intFromPtr(pDataSource.?) - @offsetOf(Sequence, "data_source"));
+        if (pLength) |l| {
+            const rate = self.driver.sample_rate.load(.acquire);
+            l.* = if (rate == 0) 0 else saturate.satU64(@round(self.totalMs() * @as(f64, @floatFromInt(rate)) / 1000.0));
+        }
         return ma.MA_SUCCESS;
     }
 
@@ -1594,14 +1869,21 @@ pub const Sequence = struct {
 
         // Parse into a local first; swap (and free the old sequence) only after
         // a successful parse, or current_msg could point at freed TML memory
-        // while playback renders. tml_load_memory takes a C `int`; a longer
-        // length would panic the @intCast, so reject it as the file paths do.
-        if (smf_data.len > std.math.maxInt(c_int)) {
-            log("loadMidi: sequence is {d} bytes, past what a C int length carries\n", .{smf_data.len});
+        // while playback renders.
+        // tml_load_memory takes a C `int` length (a truncated length could
+        // still parse a valid prefix and render from messages pointing past
+        // the buffer the caller slices, so refuse, never clamp) and refuse a
+        // slice past the file-load bound, as the file paths do. The bound is
+        // below maxInt(i32), so the cast below cannot truncate.
+        if (@as(u64, @intCast(smf_data.len)) > limits.max_file_load_bytes) {
+            log("loadMidi: sequence is {d} bytes, past the {d}-byte image cap\n", .{ smf_data.len, limits.max_file_load_bytes });
             return error.MidiLoadFailed;
         }
         const loaded = tsf.tml_load_memory(smf_data.ptr, @intCast(smf_data.len));
-        if (loaded == null) return error.MidiLoadFailed;
+        if (loaded == null) {
+            log("loadMidi: tml_load_memory rejected the {d}-byte sequence; the previous sequence stays loaded\n", .{smf_data.len});
+            return error.MidiLoadFailed;
+        }
         // Hold state_mutex across the swap and the field rewrites below. onRead
         // holds it per render block, and is_playing clears only at the end of
         // this function, so otherwise the audio thread could follow
@@ -1664,6 +1946,30 @@ pub const Sequence = struct {
         self.tempo_fade_elapsed_ms = 0;
         self.tempo_fade_duration_ms = 0;
         self.xmidi_loop_depth = 0;
+        // File state from the predecessor, like the tempo above: the bank
+        // select the timbre callback reports and the controller shadow
+        // AIL_controller_value reads are what the old file's events set, so
+        // a reused handle must not report them for the new file. Channel
+        // mapping is kept: it is the caller's routing preference (set via
+        // AIL_map_sequence_channel), not file content.
+        self.channel_bank = @splat(0);
+        for (&self.controller_values) |*chan| {
+            for (chan) |*slot| slot.store(0, .release);
+        }
+        // The CC0 getter reads the soundfont's bank, not the shadow above:
+        // reset it too, or a reused handle reports the predecessor's bank.
+        // Bend range likewise: tsf channels keep the predecessor file's
+        // RPN 0 range, so seed every channel from MDI_DEFAULT_BEND_RANGE
+        // (the SDK's per-sequence default) before the new file's events run.
+        if (self.driver.claimSoundfont()) |sf| {
+            defer self.driver.releaseSoundfontClaim();
+            const bend_range = root.mdiDefaultBendRange();
+            var ch: i32 = 0;
+            while (ch < 16) : (ch += 1) {
+                _ = tsf.tsf_channel_midi_control(sf, ch, 0, 0);
+                _ = tsf.tsf_channel_set_pitchrange(sf, ch, bend_range);
+            }
+        }
         self.resyncBeatClockAt(0);
     }
 
@@ -1714,7 +2020,7 @@ pub const Sequence = struct {
             // As in pause/resume: a failed start is not playing, or status()
             // reports SEQ_PLAYING for a silent sequence and the game waits
             // forever for its end callback.
-            log("Sequence.start: ma_sound_start failed ({d}: {s}); the sequence stays stopped\n", .{ start_result, root.maResultDescription(start_result) });
+            log("Sequence.start: ma_sound_start failed ({d}: {s}); the sequence stays stopped\n", .{ start_result, maResultDescription(start_result) });
             self.is_playing.store(false, .release);
             self.is_done.store(false, .release);
             self.was_stopped.store(true, .release);
@@ -1729,6 +2035,10 @@ pub const Sequence = struct {
     pub fn stopAndUninit(self: *Sequence) void {
         self.state_mutex.lockUncancelable(io);
         defer self.state_mutex.unlock(io);
+        // Record the playing state before clearing it: this is the driver-
+        // close path, and status() reports SEQ_PLAYINGBUTRELEASED for a
+        // sequence the close stopped mid-play.
+        if (self.is_playing.load(.acquire)) self.was_playing_at_close.store(true, .release);
         self.is_playing.store(false, .release);
         if (self.is_initialized) {
             // Teardown path: a refused stop must still uninit (else the voice
@@ -1736,7 +2046,7 @@ pub const Sequence = struct {
             // stop/pause siblings log.
             const stop_result = ma.ma_sound_stop(&self.sound);
             if (stop_result != ma.MA_SUCCESS) {
-                log("Sequence.stopAndUninit: ma_sound_stop failed ({d}: {s}); the sound is uninitialized anyway\n", .{ stop_result, root.maResultDescription(stop_result) });
+                log("Sequence.stopAndUninit: ma_sound_stop failed ({d}: {s}); the sound is uninitialized anyway\n", .{ stop_result, maResultDescription(stop_result) });
             }
             ma.ma_sound_uninit(&self.sound);
             self.is_initialized = false;
@@ -1752,7 +2062,7 @@ pub const Sequence = struct {
             // refuses the same).
             const stop_result = ma.ma_sound_stop(&self.sound);
             if (stop_result != ma.MA_SUCCESS) {
-                log("Sequence.stop: ma_sound_stop failed ({d}: {s}); the sequence keeps playing\n", .{ stop_result, root.maResultDescription(stop_result) });
+                log("Sequence.stop: ma_sound_stop failed ({d}: {s}); the sequence keeps playing\n", .{ stop_result, maResultDescription(stop_result) });
                 return;
             }
         }
@@ -1772,7 +2082,7 @@ pub const Sequence = struct {
                 // sequence reports paused.
                 const stop_result = ma.ma_sound_stop(&self.sound);
                 if (stop_result != ma.MA_SUCCESS) {
-                    log("Sequence.pause: ma_sound_stop failed ({d}: {s}); the sequence keeps playing\n", .{ stop_result, root.maResultDescription(stop_result) });
+                    log("Sequence.pause: ma_sound_stop failed ({d}: {s}); the sequence keeps playing\n", .{ stop_result, maResultDescription(stop_result) });
                     return;
                 }
             }
@@ -1789,7 +2099,7 @@ pub const Sequence = struct {
                 // sequence reports playing.
                 const start_result = ma.ma_sound_start(&self.sound);
                 if (start_result != ma.MA_SUCCESS) {
-                    log("Sequence.resumePlayback: ma_sound_start failed ({d}: {s}); the sequence stays paused\n", .{ start_result, root.maResultDescription(start_result) });
+                    log("Sequence.resumePlayback: ma_sound_start failed ({d}: {s}); the sequence stays paused\n", .{ start_result, maResultDescription(start_result) });
                     return;
                 }
             }
@@ -1798,6 +2108,10 @@ pub const Sequence = struct {
     }
 
     pub fn status(self: *Sequence) MidiStatus {
+        // Orphaned while playing (driver closed under it): the MSS code for
+        // a handle that outlives its device. The close stopped the voice, so
+        // is_playing no longer names it; orphaned is the record.
+        if (self.orphaned and self.was_playing_at_close.load(.acquire)) return .playing_but_released;
         if (self.is_playing.load(.acquire)) return .playing; // includes paused state
         if (self.is_done.load(.acquire)) return .done;
         // Loaded-but-never-played -> SEQ_DONE ("finished or not yet played");
@@ -1809,6 +2123,20 @@ pub const Sequence = struct {
     pub fn setVolume(self: *Sequence, volume: i32, ms: i32) void {
         const new_vol = mss_math.mssVolumeToGain(volume);
         self.volume_bits.store(@bitCast(new_vol), .release);
+        // The packed key is the dedup token for the fade below: a repeat
+        // of the same call (sequential or concurrent) keeps the running
+        // fade instead of re-arming from the current volume over the full
+        // duration. Claimed before the initialized check so a faded set
+        // made before the sound exists (applied as gain at init) is not
+        // re-armed by a repeat after init. An instant set clears the key,
+        // so the next faded set arms.
+        if (ms > 0) {
+            const key = (@as(u64, @intCast(@as(u32, @bitCast(ms)))) << 32) |
+                @as(u64, @intCast(@as(u32, @bitCast(volume))));
+            if (!self.volume_fade_key.claim(key)) return;
+        } else {
+            self.volume_fade_key.store(0, .release);
+        }
         if (self.is_initialized) {
             if (ms > 0) {
                 ma.ma_sound_set_fade_in_milliseconds(&self.sound, -1, new_vol, @intCast(ms));
@@ -1831,8 +2159,9 @@ pub const Sequence = struct {
 
     // One MsPosition for every getMsPosition(): defined by Sample
     // (engine/digital.zig), aliased by Sample3D and here so copies cannot
-    // drift.
-    pub const MsPosition = root.Sample.MsPosition;
+    // drift. Taken from the owner module directly (filter.zig pattern),
+    // not through the root hub's Sample alias.
+    pub const MsPosition = digital.Sample.MsPosition;
 
     pub fn getMsPosition(self: *Sequence) MsPosition {
         return .{
@@ -1847,6 +2176,14 @@ pub const Sequence = struct {
         self.state_mutex.lockUncancelable(io);
         defer self.state_mutex.unlock(io);
         self.allNotesOff();
+        // The replay below rebuilds controller/bank state from events
+        // before the target only, so clear the shadow first (as a load
+        // does): seeking back must not keep reporting controllers set
+        // past the target, by playback or by an earlier seek's replay.
+        self.channel_bank = @splat(0);
+        for (&self.controller_values) |*chan| {
+            for (chan) |*slot| slot.store(0, .release);
+        }
         const target_ms = @as(f64, @floatFromInt(ms));
         self.setTimeMs(target_ms);
         // Replay non-note events before the target (program, control, pitch
@@ -1855,6 +2192,15 @@ pub const Sequence = struct {
         self.current_msg = self.midi;
         const soundfont = self.driver.claimSoundfont();
         defer if (soundfont != null) self.driver.releaseSoundfontClaim();
+        // The replay below rebuilds bend range from RPN 0 events before the
+        // target; seed the pref default first (as a load does) so a seek
+        // past such an event, or a file with none, does not keep the range
+        // playback had reached past the target.
+        if (soundfont) |sf| {
+            const bend_range = root.mdiDefaultBendRange();
+            var ch: i32 = 0;
+            while (ch < 16) : (ch += 1) _ = tsf.tsf_channel_set_pitchrange(sf, ch, bend_range);
+        }
         while (self.current_msg) |msg| {
             if (@as(f64, @floatFromInt(msg.*.time)) >= target_ms) break;
             // Track tempo so the beat/measure recalculation uses the tempo at
@@ -1866,19 +2212,30 @@ pub const Sequence = struct {
                 const phys_ch = self.mapChannel(msg.*.channel);
                 switch (msg.*.type) {
                     tsf.TML_PROGRAM_CHANGE => {
-                        _ = tsf.tsf_channel_set_presetnumber(sf, phys_ch, tmlFirstByte(msg), if (phys_ch == 9) 1 else 0);
+                        const bank_flag: u8 = if (phys_ch == 9) 1 else 0;
+                        if (tsf.tsf_channel_set_presetnumber(sf, phys_ch, tmlFirstByte(msg), bank_flag) == 0) {
+                            log("Sequence.setMsPosition: preset {d} (bank {d}) is not in the soundfont; seek target {d} ms keeps the current preset\n", .{ tmlFirstByte(msg), bank_flag, ms });
+                        }
                     },
                     tsf.TML_CONTROL_CHANGE => {
                         const ctrl = tmlFirstByte(msg);
                         const val = tmlSecondByte(msg);
                         // Skip XMIDI reserved controls (112=prefix, 116=FOR, 117=NEXT, 119=trigger)
                         if (ctrl != 112 and ctrl != 116 and ctrl != 117 and ctrl != 119) {
+                            // CC0 also feeds channel_bank for the timbre
+                            // callback, as the live arm does; a seek past a
+                            // bank select must not leave the old bank reported.
+                            if (ctrl == 0) self.channel_bank[@intCast(phys_ch)] = @intCast(val);
                             self.recordController(phys_ch, ctrl, val);
-                            _ = tsf.tsf_channel_midi_control(sf, phys_ch, ctrl, val);
+                            if (tsf.tsf_channel_midi_control(sf, phys_ch, ctrl, val) == 0) {
+                                log("Sequence.setMsPosition: control {d}={d} on channel {d} was rejected during seek to {d} ms\n", .{ ctrl, val, phys_ch, ms });
+                            }
                         }
                     },
                     tsf.TML_PITCH_BEND => {
-                        _ = tsf.tsf_channel_set_pitchwheel(sf, phys_ch, tmlPitchBend(msg));
+                        if (tsf.tsf_channel_set_pitchwheel(sf, phys_ch, tmlPitchBend(msg)) == 0) {
+                            log("Sequence.setMsPosition: pitch bend on channel {d} was rejected during seek to {d} ms\n", .{ phys_ch, ms });
+                        }
                     },
                     else => {},
                 }
@@ -1921,7 +2278,7 @@ pub const Sequence = struct {
         // bound is a lie that would slice (and feed the MIDI parser) far past
         // the allocation.
         if (size <= 0) return error.InvalidParam;
-        if (@as(u64, @intCast(size)) > root.max_file_load_bytes) return error.InvalidParam;
+        if (@as(u64, @intCast(size)) > limits.max_file_load_bytes) return error.InvalidParam;
         try self.loadMidi(@as([*]const u8, @ptrCast(data))[0..@intCast(size)], 0);
     }
 
@@ -1936,7 +2293,7 @@ pub const Sequence = struct {
         if (root.lastDigitalDriver()) |driver| {
             const result = ma.ma_sound_init_from_data_source(&driver.engine, @ptrCast(&self.data_source), ma.MA_SOUND_FLAG_NO_SPATIALIZATION, null, &self.sound);
             if (result != ma.MA_SUCCESS) {
-                log("Sequence.ensureSoundInitialized: ma_sound_init_from_data_source failed ({d}: {s})\n", .{ result, root.maResultDescription(result) });
+                log("Sequence.ensureSoundInitialized: ma_sound_init_from_data_source failed ({d}: {s})\n", .{ result, maResultDescription(result) });
                 return error.SoundInitFailed;
             }
             self.is_initialized = true;
@@ -1986,11 +2343,14 @@ test "an XMIDI loop that never advances the clock stops after the jump budget" {
 test "velocityGain is bit-for-bit the per-note division it replaced" {
     // The render loop divided velocity by 127 per note; the table is the
     // proof that a lookup returns those exact bits for every byte value
-    // (a multiply by 1/127 would differ on 14 of them).
+    // (a multiply by 1/127 would differ on 14 of them). MIDI velocities
+    // are 7-bit, so bytes above 127 clamp at full gain (255 -> 1.0, not 2.0).
     for (0..256) |v| {
-        const want: f32 = @as(f32, @floatFromInt(@as(u8, @intCast(v)))) / 127.0;
+        const want: f32 = @as(f32, @floatFromInt(@as(u8, @min(v, 127)))) / 127.0;
         try testing.expectEqual(@as(u32, @bitCast(want)), @as(u32, @bitCast(velocityGain[v])));
     }
+    try testing.expectEqual(@as(f32, 1.0), velocityGain[255]);
+    try testing.expectEqual(@as(f32, 1.0), velocityGain[128]);
 }
 
 test "tml parameter bytes read the union fields in place" {

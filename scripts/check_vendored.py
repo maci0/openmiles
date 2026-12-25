@@ -25,9 +25,10 @@ that changing a digest is a conscious act.
 import hashlib
 import re
 import sys
+import unicodedata
 from typing import NamedTuple
 
-from gate_common import ROOT, gate_parser, main_guard
+from gate_common import ROOT, gate_parser, main_guard, rel_display
 
 PROG = "check_vendored.py"
 
@@ -99,7 +100,10 @@ SHIPPED_ROW_RE = re.compile(
 # grants: split on "/", drop from the first "(", giving the tokens gen_sbom.py
 # writes into SBOM.cdx.json.
 def license_tokens(declared):
-    return {t.split("(", 1)[0].strip().lower() for t in declared.split("/") if t.strip()}
+    # casefold, not lower: the tokens are compared case-insensitively
+    # (gen_sbom.py writes them the same way), and lower misses the
+    # expansions casefold folds (sharp s, Kelvin sign) that textkey folds.
+    return {t.split("(", 1)[0].strip().casefold() for t in declared.split("/") if t.strip()}
 
 
 # A repository URL is "https://host/owner/repo"; anything shorter is a page,
@@ -130,6 +134,25 @@ def header_version(path):
     if parts:
         return ".".join(parts)
     match = BANNER_RE.search(text)
+    return match.group(1) if match else None
+
+
+# The license token a header states in its own banner comment, for the
+# headers carrying one: tsf.h "LICENSE (MIT)", tml.h "LICENSE (ZLIB)".
+# entry_problems compares it (case-insensitively) against the License
+# field deps/README.md records, the same bytes-vs-record check
+# header_version() runs for versions: a swap relicensing a header (or a
+# README edit correcting a wrong claim) must move both, or the SBOM
+# inventories a grant the shipped bytes do not state. miniaudio.h
+# states its grant at the file tail instead, covered by
+# nested_licenses() below.
+BANNER_LICENSE_RE = re.compile(r"LICENSE\s*\(([A-Za-z0-9.-]+)\)")
+
+
+def banner_license(path):
+    """The license token path's banner names, or None if it names none."""
+    text = path.read_text(encoding="utf-8", errors="replace")
+    match = BANNER_LICENSE_RE.search(text)
     return match.group(1) if match else None
 
 
@@ -257,7 +280,10 @@ def source_problems(name, source):
     else:
         match = SOURCE_URL_RE.match(source)
         parts = [p for p in match.group("path").split("/") if p] if match else []
-        host = match.group("host").lower() if match else ""
+        # casefold, matching textkey's identity fold: a Kelvin sign or
+        # sharp s in a host/repo spelling folds the same way a bank name
+        # does, where lower would leave it distinct.
+        host = match.group("host").casefold() if match else ""
         repo = f"{host}/{'/'.join(parts[:2]).removesuffix('.git')}" if parts else ""
         if match is None:
             problem = f"{name} BADSOURCE  source {source!r} is not an absolute URL"
@@ -268,7 +294,7 @@ def source_problems(name, source):
             problem = f"{name} BADSOURCE  source host {host!r} is not one of {allowed}"
         elif len(parts) < SOURCE_PATH_PARTS:
             problem = f"{name} BADSOURCE  source {source!r} names no repository"
-        elif repo.lower() not in {r.lower() for r in SOURCE_REPOS}:
+        elif repo.casefold() not in {r.casefold() for r in SOURCE_REPOS}:
             allowed = ", ".join(sorted(SOURCE_REPOS))
             problem = f"{name} BADSOURCE  source repository {repo!r} is not one of {allowed}"
     return [problem] if problem else []
@@ -280,7 +306,7 @@ def entry_problems(name, entry):
     First-party files have no upstream, so the commit, version and source
     checks skip them.
     """
-    readme = README.relative_to(ROOT)
+    readme = rel_display(README)
     findings = []
     if entry is None:
         findings.append(f"{name} UNDOCUMENTED  no section in {readme}")
@@ -306,6 +332,15 @@ def entry_problems(name, entry):
             findings.append(
                 f"{name} VERSION  {readme} claims {entry.version!r}, the file states {stated}"
             )
+        if entry.license is not None:
+            stated_license = banner_license(DEPS / name)
+            if stated_license is not None and stated_license.casefold() not in license_tokens(
+                entry.license
+            ):
+                findings.append(
+                    f"{name} LICENSE  {readme} claims {entry.license!r}, "
+                    f"the file states {stated_license!r}"
+                )
     if name == "miniaudio.h":
         findings += nested_problems(name)
     return findings
@@ -332,6 +367,13 @@ def nested_problems(name):
             f"{name} NESTED-UNLICENSED  its file-tail grant (Public Domain / MIT-0) is "
             f"absent, so the bundled dr_* decoders gen_sbom.py inventories as MIT-0 "
             f"carry no stated grant"
+        )
+    # c89atomic states no version macros, so its begin marker is the only
+    # stated extent gen_sbom.py inventories it from; absence leaves it unrecorded.
+    if "/* c89atomic.h begin */" not in (DEPS / name).read_text(encoding="utf-8", errors="ignore"):
+        findings.append(
+            f"{name} NESTED-MISSING  states no c89atomic begin marker, so the "
+            f"bundled atomics header gen_sbom.py inventories is unchecked"
         )
     return findings
 
@@ -363,7 +405,7 @@ def shipped_readme_problems(entries):
     matters most: scanners match advisories against it, so a stale front page
     claims code no advisory was checked against.
     """
-    readme = SHIPPED_README.relative_to(ROOT)
+    readme = rel_display(SHIPPED_README)
     vendored = {entry.package: entry for entry in entries.values() if not entry.first_party}
     rows = shipped_readme_rows()
     if not rows:
@@ -380,7 +422,7 @@ def shipped_readme_problems(entries):
         if entry is None:
             findings.append(
                 f"{readme} UNKNOWN  its table lists {package}, which "
-                f"{README.relative_to(ROOT)} records no vendored package for"
+                f"{rel_display(README)} records no vendored package for"
             )
             continue
         if None in {entry.version, entry.source, entry.license}:
@@ -390,17 +432,17 @@ def shipped_readme_problems(entries):
         if row["source"] != entry.source:
             findings.append(
                 f"{readme} SOURCE  {package} links {row['source']}, "
-                f"{README.relative_to(ROOT)} records {entry.source}"
+                f"{rel_display(README)} records {entry.source}"
             )
         if row["version"] != entry.version:
             findings.append(
                 f"{readme} VERSION  {package} states {row['version']}, "
-                f"{README.relative_to(ROOT)} records {entry.version}"
+                f"{rel_display(README)} records {entry.version}"
             )
         if license_tokens(row["license"]) != license_tokens(entry.license):
             findings.append(
                 f"{readme} LICENSE  {package} states {row['license']!r}, "
-                f"{README.relative_to(ROOT)} records {entry.license!r}"
+                f"{rel_display(README)} records {entry.license!r}"
             )
     findings += [
         f"{readme} UNLISTED  {package} is vendored but its table does not list it"
@@ -431,6 +473,9 @@ def read_sums():
 
     Malformed lines are returned, not printed, so they reach the problems
     list the exit status comes from; printing them here left the gate green.
+    Names are NFC: macOS spells on-disk filenames in NFD while SHA256SUMS
+    (authored in an editor) carries NFC, and the two spellings name one
+    vendored file (the write side applies the same NFC, below).
     """
     recorded = {}
     malformed = []
@@ -442,7 +487,7 @@ def read_sums():
         if len(parts) != SUMS_FIELDS or len(parts[0]) != DIGEST_HEX_CHARS:
             malformed.append(f"SHA256SUMS:{lineno} MALFORMED  {raw!r}")
             continue
-        recorded[parts[1].strip().lstrip("*")] = parts[0]
+        recorded[unicodedata.normalize("NFC", parts[1].strip().lstrip("*"))] = parts[0]
     return recorded, malformed
 
 
@@ -462,7 +507,7 @@ def main():  # ruff: ignore[complex-structure]
     args = parser.parse_args()
 
     files = vendored_files()
-    on_disk = {p.name: digest(p) for p in files}
+    on_disk = {unicodedata.normalize("NFC", p.name): digest(p) for p in files}
 
     nested = [
         f"{name}/ UNINVENTORIED  a subdirectory of deps/ carries no digest, "
@@ -472,14 +517,14 @@ def main():  # ruff: ignore[complex-structure]
     if nested:
         for finding in nested:
             print(finding, file=sys.stderr)
-        print(f"{len(nested)} finding(s) disagree with {SUMS.relative_to(ROOT)}", file=sys.stderr)
+        print(f"{len(nested)} finding(s) disagree with {rel_display(SUMS)}", file=sys.stderr)
         return 1
 
     if args.update:
         # Bytes, not write_text: deps/ is `-text` in .gitattributes (digests
         # match on-disk bytes), and Windows would write CRLF.
-        SUMS.write_bytes("".join(f"{on_disk[n]}  {n}\n" for n in sorted(on_disk)).encode())
-        print(f"updated {SUMS.relative_to(ROOT)} with {len(on_disk)} entries")
+        SUMS.write_bytes("".join(f"{on_disk[n]}  {n}\n" for n in sorted(on_disk)).encode("utf-8"))
+        print(f"updated {rel_display(SUMS)} with {len(on_disk)} entries")
         return 0
 
     recorded, malformed = read_sums()
@@ -514,8 +559,8 @@ def main():  # ruff: ignore[complex-structure]
         return 1
 
     print(
-        f"{len(on_disk)} vendored file(s) match {SUMS.relative_to(ROOT)}, and the "
-        f"dependency table in {SHIPPED_README.relative_to(ROOT)} matches {README.relative_to(ROOT)}"
+        f"{len(on_disk)} vendored file(s) match {rel_display(SUMS)}, and the "
+        f"dependency table in {rel_display(SHIPPED_README)} matches {rel_display(README)}"
     )
     return 0
 

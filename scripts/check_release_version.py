@@ -32,7 +32,13 @@ Reported per problem:
              or `.version`'s section was cut (the commit that introduced its
              heading) and a consumer-facing change landed after it with no
              later CHANGELOG.md entry: the section is frozen, so the change
-             belongs under `## [Unreleased]` of the next version
+             belongs under `## [Unreleased]` of the next version; or a
+             consumer-facing change landed after the previous section's cut
+             and before `.version`'s cut, with no CHANGELOG.md commit at or
+             after it before that cut: folding it into `.version`'s section
+             in the cut commit itself would hide it from the post-cut check,
+             so the change belongs under `## [Unreleased]` first and is cut
+             with the bump
 
 The Unreleased-vs-tagged check needs `git`: the last `v*` tag reachable from
 HEAD names the shipped version. Where git reads history and finds no such
@@ -44,8 +50,15 @@ checkout. The post-cut check finds the commit that introduced
 `## [<version>]` and requires a CHANGELOG.md commit at or after the newest
 consumer-facing (driver API/header/bindings) commit past that cut, so a
 section cannot be frozen and then quietly outrun by the code it claims to
-describe. A section that exists only in the working tree (not yet committed)
-has no cut commit and the check passes it by construction.
+describe. It also checks the range before that cut (after the previous
+section's cut): a range whose cut commit is itself the newest CHANGELOG.md
+commit passes the past-cut check by construction, so a consumer-facing
+commit just before the cut, with no notes commit between it and the cut,
+would ship under `.version` unrecorded. A section that exists only in the
+working tree (not yet committed) has no cut commit and the past-cut check
+passes it by construction; the before-cut check still runs against the
+previous section's cut, so uncommitted consumer-facing work past that cut
+needs its notes in the working tree's CHANGELOG.md.
 """
 
 import json
@@ -54,7 +67,7 @@ import shutil
 import subprocess
 import sys
 
-from gate_common import ROOT, deterministic_env, gate_parser, main_guard
+from gate_common import ROOT, deterministic_env, gate_parser, main_guard, rel_display
 
 PROG = "check_release_version.py"
 
@@ -91,6 +104,7 @@ CONSUMER_PATHS = (
 
 
 def parse_version(text: str) -> tuple[int, int, int] | None:
+    """Parse `<major>.<minor>.<patch>`, or None when `text` is not one."""
     match = VERSION_RE.match(text)
     if not match:
         return None
@@ -98,9 +112,15 @@ def parse_version(text: str) -> tuple[int, int, int] | None:
 
 
 def declared_version() -> str:
+    """Return the `.version` build.zig.zon declares.
+
+    Raises:
+        ValueError: build.zig.zon declares no `.version`.
+
+    """
     match = ZON_VERSION_RE.search(ZON.read_text(encoding="utf-8"))
     if not match:
-        msg = f"no .version in {ZON.relative_to(ROOT)}"
+        msg = f"no .version in {rel_display(ZON)}"
         raise ValueError(msg)
     return match.group(1)
 
@@ -119,6 +139,7 @@ def sections(text: str) -> list[tuple[str, str | None, str]]:
 
 
 def body_has_entries(body: str) -> bool:
+    """Return True when a section body carries an entry line."""
     return any(line.strip() and not line.strip().startswith("<!--") for line in body.splitlines())
 
 
@@ -161,7 +182,8 @@ def last_tagged_version() -> tuple[str | None, bool]:
     return (tag[1:] if tag.startswith("v") else None), True
 
 
-def date_order_problem(released) -> list[str]:
+def date_order_problem(released: list[tuple[str, str | None]]) -> list[str]:
+    """Report a release date newer than the section above it."""
     # Sections are newest-first, so dates must not increase down the file. An
     # older release dated after a newer one (local timezone on one entry, UTC
     # on the next) misleads consumers dating an upgrade or regression window;
@@ -178,7 +200,8 @@ def date_order_problem(released) -> list[str]:
     ]
 
 
-def section_problems(secs, version: str) -> list[str]:
+def section_problems(secs: list[tuple[str, str | None, str]], version: str) -> list[str]:
+    """Report every way the changelog sections disagree with `.version`."""
     problems = []
     names = [name for name, _, _ in secs]
     bodies = {name: body for name, _, body in secs}
@@ -218,7 +241,8 @@ def section_problems(secs, version: str) -> list[str]:
     return problems
 
 
-def link_problems(text: str, secs) -> list[str]:
+def link_problems(text: str, secs: list[tuple[str, str | None, str]]) -> list[str]:
+    """Report every footer compare link missing or pointing past its release."""
     problems = []
     released = [name for name, _, _ in secs if name != "Unreleased"]
     foot = text[text.rfind("\n## [") :]
@@ -253,42 +277,44 @@ def link_problems(text: str, secs) -> list[str]:
 
 
 def sbom_problems(version: str) -> list[str]:
+    """Report every way SBOM.cdx.json disagrees with `.version`."""
     try:
         sbom = json.loads(SBOM.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
-        return [f"MISSING    {SBOM.relative_to(ROOT)} unreadable: {exc}"]
+        return [f"MISSING    {rel_display(SBOM)} unreadable: {exc}"]
     problems = []
     component = sbom.get("metadata", {}).get("component", {})
     sbom_version = component.get("version")
     bom_ref = component.get("bom-ref", "")
     if not sbom_version:
-        problems.append(f"MISSING    {SBOM.relative_to(ROOT)} metadata.component.version is absent")
+        problems.append(f"MISSING    {rel_display(SBOM)} metadata.component.version is absent")
     elif sbom_version != version:
         problems.append(
-            f"CONFLICT   {SBOM.relative_to(ROOT)} names {sbom_version}, "
+            f"CONFLICT   {rel_display(SBOM)} names {sbom_version}, "
             f"build.zig.zon names {version}; run scripts/gen_sbom.py"
         )
     if bom_ref and version not in bom_ref:
         problems.append(
-            f"CONFLICT   {SBOM.relative_to(ROOT)} bom-ref {bom_ref!r} does not name "
+            f"CONFLICT   {rel_display(SBOM)} bom-ref {bom_ref!r} does not name "
             f"{version}; run scripts/gen_sbom.py"
         )
     return problems
 
 
 def test_version_problems(version: str) -> list[str]:
+    """Report every way TEST_VERSION disagrees with `.version`."""
     try:
         text = TEST_UTILS.read_text(encoding="utf-8")
     except OSError as exc:
-        return [f"MISSING    {TEST_UTILS.relative_to(ROOT)} unreadable: {exc}"]
+        return [f"MISSING    {rel_display(TEST_UTILS)} unreadable: {exc}"]
     match = TEST_VERSION_FALLBACK_RE.search(text)
     if match is None:
-        return [f"MISSING    {TEST_UTILS.relative_to(ROOT)} fallback TEST_VERSION is absent"]
+        return [f"MISSING    {rel_display(TEST_UTILS)} fallback TEST_VERSION is absent"]
     fallback = match.group(1)
     if fallback != version:
         return [
             (
-                f"CONFLICT   {TEST_UTILS.relative_to(ROOT)} fallback TEST_VERSION names "
+                f"CONFLICT   {rel_display(TEST_UTILS)} fallback TEST_VERSION names "
                 f"{fallback}, build.zig.zon names {version}; bump the fallback with .version"
             )
         ]
@@ -319,8 +345,144 @@ def _git(*args: str) -> str | None:
     return out.stdout.strip() if out.returncode == 0 else None
 
 
-def post_cut_problems(version: str) -> list[str]:
-    cut = _git("log", "--reverse", "--format=%H", "-S", f"## [{version}]", "--", "CHANGELOG.md")
+def _is_ancestor(ancestor: str, descendant: str) -> bool | None:
+    """True/False from merge-base, or None when git could not answer.
+
+    None is not False: an exec failure or timeout leaves the notes
+    coverage unread, so callers fail closed with a MISSING line instead
+    of reporting a false STALE (or, in the post-cut path, passing on a
+    consumer commit whose notes commit never got checked).
+    """
+    git = shutil.which("git")
+    if git is None:
+        return None
+    try:
+        code = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
+            [git, "merge-base", "--is-ancestor", ancestor, descendant],
+            cwd=ROOT,
+            env=deterministic_env(),
+            check=False,
+            timeout=30,
+        ).returncode
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(
+            f"note: git merge-base failed ({exc}); notes coverage unread",
+            file=sys.stderr,
+        )
+        return None
+    # 0 ancestor, 1 not ancestor; any other code is an unread answer.
+    return True if code == 0 else False if code == 1 else None
+
+
+def _cut_commit(section: str) -> str | None:
+    """Oldest commit introducing `## [section]`; "" if none, None if unread."""
+    out = _git("log", "--reverse", "--format=%H", "-S", f"## [{section}]", "--", "CHANGELOG.md")
+    if out is None:
+        return None
+    return out.splitlines()[0] if out else ""
+
+
+def _newest_in_range(lo: str, hi: str, *paths: str) -> str | None:
+    return _git("log", "-1", "--format=%H", f"{lo}..{hi}", "--", *paths)
+
+
+def pre_cut_problems(  # ruff: ignore[complex-structure, too-many-return-statements]
+    version: str, secs: list[tuple[str, str | None, str]]
+) -> list[str]:
+    """Consumer-facing commits between the previous cut and this cut.
+
+    The past-cut check cannot see them: when the cut commit is the newest
+    CHANGELOG.md commit, it covers itself. Without this range, a commit
+    landing just before its section is cut, with no notes commit between
+    it and the cut, ships under `version` with no entry anywhere (the
+    0.14.0 cut folded three such commits into a section naming only its
+    own). The previous cut is the next released section below `version`;
+    with none, there is no range to check. Only a committed cut is
+    checked: an uncommitted section's notes live in the working tree,
+    which the static section checks already hold to `[Unreleased]` being
+    empty above it.
+    """
+    released = [name for name, _, _ in secs if name != "Unreleased"]
+    if version not in released:
+        return []
+    index = released.index(version)
+    if index + 1 >= len(released):
+        return []
+    previous = released[index + 1]
+    prev_cut = _cut_commit(previous)
+    if prev_cut is None:
+        return [
+            (
+                "MISSING    cannot read git history for the pre-cut check "
+                f"(no cut commit found for section [{previous}]); "
+                "refusing to pass on unread history"
+            )
+        ]
+    if not prev_cut:
+        return []  # previous section uncommitted: no committed range yet
+    this_cut = _cut_commit(version)
+    if this_cut is None:
+        return [
+            (
+                "MISSING    cannot read git history for the pre-cut check "
+                f"(no cut commit found for section [{version}]); "
+                "refusing to pass on unread history"
+            )
+        ]
+    if not this_cut:
+        return []  # this section uncommitted: working-tree notes, checked above
+    # The range ends at the cut's parent, not the cut: including the cut
+    # would make its own CHANGELOG.md edit count as the notes commit, which
+    # is the self-covering hole this check exists to close.
+    hi = f"{this_cut}^"
+    consumer = _newest_in_range(prev_cut, hi, *CONSUMER_PATHS)
+    if consumer is None:
+        return [
+            (
+                "MISSING    cannot read git history for the pre-cut check "
+                f"(consumer range unread for section [{version}]); "
+                "refusing to pass on unread history"
+            )
+        ]
+    if not consumer:
+        return []
+    notes = _newest_in_range(prev_cut, hi, "CHANGELOG.md")
+    if notes is None:
+        return [
+            (
+                "MISSING    cannot read git history for the pre-cut check "
+                f"(notes range unread for section [{version}]); "
+                "refusing to pass on unread history"
+            )
+        ]
+    covered = _is_ancestor(consumer, notes) if notes else False
+    if covered is True:
+        return []
+    if covered is None:
+        return [
+            (
+                "MISSING    cannot read git history for the pre-cut check "
+                f"(notes coverage unread for section [{version}]); "
+                "refusing to pass on unread history"
+            )
+        ]
+    return [
+        (
+            f"STALE      CHANGELOG.md section [{version}] was cut in "
+            f"{this_cut[:12]} but consumer-facing commit {consumer[:12]} landed "
+            f"after section [{previous}] was cut in {prev_cut[:12]} with no "
+            "CHANGELOG.md entry at or after it before the cut; record it under "
+            "## [Unreleased] first, then cut it with the .version bump, so the "
+            "cut commit does not cover itself"
+        )
+    ]
+
+
+def post_cut_problems(  # ruff: ignore[too-many-return-statements]
+    version: str,
+) -> list[str]:
+    """Report a cut section outrun by consumer-facing changes with no note."""
+    cut = _cut_commit(version)
     if cut is None:
         # Fail closed if git is missing, fails or times out. Returning []
         # could pass a STALE changelog, as ci.yml notes for shallow checkouts.
@@ -347,27 +509,35 @@ def post_cut_problems(version: str) -> list[str]:
         ]
     if not cut:
         return []  # section uncommitted or no history: nothing past a cut yet
-    cut = cut.splitlines()[0]
-    latest_consumer = _git("log", "-1", "--format=%H", f"{cut}..HEAD", "--", *CONSUMER_PATHS)
+    latest_consumer = _newest_in_range(cut, "HEAD", *CONSUMER_PATHS)
+    if latest_consumer is None:
+        return [
+            (
+                "MISSING    cannot read git history for the post-cut check "
+                f"(consumer range unread for section [{version}]); "
+                "refusing to pass on unread history"
+            )
+        ]
     if not latest_consumer:
         return []
-    latest_notes = _git("log", "-1", "--format=%H", f"{cut}..HEAD", "--", "CHANGELOG.md") or cut
-    git = shutil.which("git")
-    covered = False
-    if git is not None:
-        try:
-            covered = (
-                subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
-                    [git, "merge-base", "--is-ancestor", latest_consumer, latest_notes],
-                    cwd=ROOT,
-                    env=deterministic_env(),
-                    check=False,
-                    timeout=30,
-                ).returncode
-                == 0
+    latest_notes = _newest_in_range(cut, "HEAD", "CHANGELOG.md")
+    if latest_notes is None:
+        return [
+            (
+                "MISSING    cannot read git history for the post-cut check "
+                f"(notes range unread for section [{version}]); "
+                "refusing to pass on unread history"
             )
-        except (OSError, subprocess.SubprocessError):
-            covered = False
+        ]
+    covered = _is_ancestor(latest_consumer, latest_notes or cut)
+    if covered is None:
+        return [
+            (
+                "MISSING    cannot read git history for the post-cut check "
+                f"(notes coverage unread for section [{version}]); "
+                "refusing to pass on unread history"
+            )
+        ]
     if covered:
         return []
     return [
@@ -380,7 +550,10 @@ def post_cut_problems(version: str) -> list[str]:
     ]
 
 
-def tagged_problems(version: str, secs) -> list[str]:
+def tagged_problems(
+    version: str, secs: list[tuple[str, str | None, str]], notes: list[str] | None = None
+) -> list[str]:
+    """Report a `.version` that is stale against the last tagged release."""
     bodies = {name: body for name, _, body in secs}
     unreleased_filled = "Unreleased" in bodies and body_has_entries(bodies["Unreleased"])
     tagged, history_read = last_tagged_version()
@@ -393,7 +566,14 @@ def tagged_problems(version: str, secs) -> list[str]:
             ),
         ]
     if tagged is None:
-        print("note: no v* tag reachable from HEAD; skipped the tagged-version check")
+        # Buffered, not printed: main routes notes with the verdict, so a
+        # note about a skipped check never lands on stdout of a failing run.
+        # Without a collector (a direct caller) the note keeps its old
+        # stdout line.
+        if notes is None:
+            print("note: no v* tag reachable from HEAD; skipped the tagged-version check")
+        else:
+            notes.append("note: no v* tag reachable from HEAD; skipped the tagged-version check")
         return []
     if tagged == version and unreleased_filled:
         return [
@@ -416,6 +596,7 @@ def tagged_problems(version: str, secs) -> list[str]:
 
 
 def main() -> int:
+    """Run every release-version check and report each finding."""
     parser = gate_parser(
         PROG,
         "Exit status: 0 version, changelog, and SBOM agree, 1 they do not, 2 bad invocation.",
@@ -437,17 +618,23 @@ def main() -> int:
     problems += link_problems(text, secs)
     problems += sbom_problems(version)
     problems += test_version_problems(version)
-    problems += tagged_problems(version, secs)
+    notes: list[str] = []
+    problems += tagged_problems(version, secs, notes)
+    problems += pre_cut_problems(version, secs)
     problems += post_cut_problems(version)
 
     for problem in problems:
         print(problem, file=sys.stderr)
     if problems:
+        for note in notes:
+            print(note, file=sys.stderr)
         print(
             f"{len(problems)} release-version finding(s); see CHANGELOG.md Release process",
             file=sys.stderr,
         )
         return 1
+    for note in notes:
+        print(note)
     print(f"release version {version}: changelog section, foot links, and SBOM agree")
     return 0
 

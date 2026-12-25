@@ -19,12 +19,13 @@
  * outside build.zig; `make check-release-version` checks the release version
  * against the copy build.zig injects. */
 #ifndef TEST_VERSION
-#define TEST_VERSION "0.13.0"
+#define TEST_VERSION "0.14.38"
 #endif
 
-/* The four C harnesses share one CLI: -h/--help prints usage on stdout, exit 0;
- * --version prints "<prog> <version>" on stdout, exit 0; a mistyped flag or
- * surplus positional prints usage on stderr, exit 2. Results go to stdout,
+/* The four C harnesses share one CLI: a lone -h/--help prints usage on stdout,
+ * exit 0; --version prints "<prog> <version>" on stdout, exit 0; a mistyped
+ * flag or surplus positional prints usage on stderr, exit 2. --help beside
+ * other tokens is a bad invocation, not help. Results go to stdout,
  * run-stopping diagnostics to stderr, so a piped report never interleaves
  * with the reason a run could not finish.
  *
@@ -54,17 +55,15 @@ static void test_usage(FILE* out, const char* prog, const char* synopsis,
 static int test_parse_args(int argc, char** argv, char** pos, int cap,
                            const char* synopsis, const char* notes,
                            int* exit_code) {
-    /* -h/--help wins from any position, even after an excess positional, so
-     * scan for it first (with cap == 0, rib_test, the loop below would reject
-     * the first positional). --version answers only as the sole argument, as
-     * in native_rib_test; a stray token beside it is a bad invocation. */
-    for (int i = 1; i < argc; i++) {
-        if (strcmp(argv[i], "--") == 0) break;
-        if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
-            test_usage(stdout, argv[0], synopsis, notes);
-            *exit_code = 0;
-            return -1;
-        }
+    /* -h/--help and --version answer only as the sole argument: beside any
+     * other token they are a bad invocation (stderr, exit 2), never help or
+     * a version. A bad flag earlier on the line therefore beats a later
+     * --help, as argparse does. */
+    if (argc == 2 &&
+        (strcmp(argv[1], "-h") == 0 || strcmp(argv[1], "--help") == 0)) {
+        test_usage(stdout, argv[0], synopsis, notes);
+        *exit_code = 0;
+        return -1;
     }
     if (argc == 2 && strcmp(argv[1], "--version") == 0) {
         fprintf(stdout, "%s %s\n", argv[0], TEST_VERSION);
@@ -91,6 +90,8 @@ static int test_parse_args(int argc, char** argv, char** pos, int cap,
         }
         if (strcmp(arg, "--version") == 0) {
             fprintf(stderr, "error: --version takes no other arguments\n");
+        } else if (strcmp(arg, "-h") == 0 || strcmp(arg, "--help") == 0) {
+            fprintf(stderr, "error: --help takes no other arguments\n");
         } else {
             fprintf(stderr, "error: unknown option: %s\n", arg);
         }
@@ -118,7 +119,7 @@ static int test_parse_args(int argc, char** argv, char** pos, int cap,
 #define LOAD_FUNC_OPT(name, bytes) \
     p_##name = (t_##name)GetProcAddress(mss, #name); \
     if (!p_##name) p_##name = (t_##name)GetProcAddress(mss, MSS_DECORATE(name, bytes)); \
-    if (!p_##name) printf("Not exported by this build, skipping what needs it: %s\n", #name);
+    if (!p_##name) fprintf(stderr, "Not exported by this build, skipping what needs it: %s\n", #name);
 
 /* Mirrors src/mss.h, what consumers compile against; a divergence hides a
  * header defect from the harness meant to exercise it. */
@@ -149,6 +150,7 @@ typedef unsigned int (__stdcall *t_AIL_sample_status)(void*);
 typedef void* (__stdcall *t_AIL_open_stream)(void*, const char*, int);
 typedef void (__stdcall *t_AIL_close_stream)(void*);
 typedef void (__stdcall *t_AIL_start_stream)(void*);
+typedef int (__stdcall *t_AIL_stream_status)(void*);
 typedef void (__stdcall *t_AIL_pause_stream)(void*, int);
 
 typedef void* (__stdcall *t_AIL_open_XMIDI_driver)(unsigned int);
@@ -161,6 +163,7 @@ typedef void (__stdcall *t_AIL_release_sequence_handle)(void*);
 typedef int (__stdcall *t_AIL_init_sequence)(void*, const void*, int);
 typedef void (__stdcall *t_AIL_start_sequence)(void*);
 typedef void (__stdcall *t_AIL_stop_sequence)(void*);
+typedef unsigned int (__stdcall *t_AIL_sequence_status)(void*);
 typedef void* (__stdcall *t_AIL_DLS_load_file)(void*, const char*, unsigned int);
 
 typedef void* (__stdcall *t_AIL_allocate_3D_sample_handle)(void*);

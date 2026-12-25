@@ -20,7 +20,7 @@ import posixpath
 import re
 import sys
 
-from gate_common import ROOT, gate_parser, main_guard
+from gate_common import ROOT, gate_parser, main_guard, rel_display
 
 PROG = "check_release_archive.py"
 
@@ -78,6 +78,7 @@ def link_target(raw: str) -> str | None:
 
 
 def main() -> int:  # ruff: ignore[complex-structure]
+    """Run the gate: exit 0 when the archive carries what it names, 1 when not."""
     ap = gate_parser(
         PROG,
         "Exit status: 0 the archive carries what it names, 1 it does not, 2 bad invocation.",
@@ -90,7 +91,7 @@ def main() -> int:  # ruff: ignore[complex-structure]
     entries = parse_entries(PACKAGER.read_text(encoding="utf-8"))
     if not entries:
         print(
-            f"{PROG}: no entries parsed from {PACKAGER.relative_to(ROOT)}; "
+            f"{PROG}: no entries parsed from {rel_display(PACKAGER)}; "
             "the entry list is what this gate reads",
             file=sys.stderr,
         )
@@ -105,7 +106,7 @@ def main() -> int:  # ruff: ignore[complex-structure]
         name = posixpath.join("deps", path)
         if name not in shipped:
             problems.append(
-                f"{name} is recorded in {SUMS.relative_to(ROOT)} "
+                f"{name} is recorded in {rel_display(SUMS)} "
                 "but the release archive does not carry it"
             )
 
@@ -148,7 +149,7 @@ def main() -> int:  # ruff: ignore[complex-structure]
 
     print(
         f"{len(entries)} copied archive entry/entries carry every file "
-        f"{SUMS.relative_to(ROOT)} records and every file the shipped docs link"
+        f"{rel_display(SUMS)} records and every file the shipped docs link"
     )
     return 0
 

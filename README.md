@@ -43,7 +43,7 @@ It replaces the proprietary MSS audio stack with [miniaudio](https://miniaud.io/
 - **Quick API**: high-level one-call playback
 - **Event system (v8/v9)**: byte-faithful event-text codec (`AIL_create_event` / `AIL_next_event_step`, all step types) plus the v9 `Miles*` API: variables, event enqueue, and a sound-instance lifecycle (durations, label filtering, per-label caps, state reporting)
 - **SoundBank (v8/v9)**: loads the `BANK`-format soundbank into a global container, enumerates event/sound/preset/environment assets, resolves event bytecode + sound info/duration by name
-- **Perceptual volume curve**: cubic attenuation matching the original MSS ~60dB dynamic range
+- **Perceptual volume curve**: `(v/127)^(10/6)` attenuation matching the original MSS ~60dB dynamic range (linear `v/127` before MSS 6.5)
 - **Full export-ABI parity**: v3–v9 export tables diff to zero against the reference DLLs; the Zig unit and fuzz suites reach every exported function
 
 ## Building
@@ -55,12 +55,15 @@ including on the raw `zig build` commands below.
 
 ```bash
 # Native build (Linux/Windows -- for tests); installs the library and mss.h
-# only. `zig build harnesses` compiles the four C harnesses and
-# native_rib_test (into the cache, installing nothing); only `zig build
-# install-harness` installs anything, and it installs just native_rib_test
-# plus plugins/mock.asi.
-zig build
-zig build test
+# (plus lib/mss32.lib on Windows). `zig build harnesses -Doptimize=ReleaseFast`
+# compiles the four C harnesses and native_rib_test in the shipped mode (into
+# the cache, installing nothing; plain `zig build harnesses` there means
+# Debug, which `make compile-all` already covers);
+# only `zig build install-harness -Doptimize=ReleaseFast` installs anything,
+# and it installs native_rib_test plus plugins/mock.asi (and
+# test_media/ when present).
+zig build -Doptimize=ReleaseFast
+zig build test --summary all
 
 # Cross-compile for Windows (game deployment)
 zig build -Dtarget=x86-windows -Doptimize=ReleaseFast
@@ -81,26 +84,35 @@ behaviour in the bindings and vendored headers pulled in by translate-C.
 `scripts/check_all_versions.sh` and requires uncommitted reference DLLs under
 `references/`.
 
-Before pushing, run `make check`. It follows CI's order: `make lint`,
-`make build`, `make test`, `make test-shipped`, `make test-v4`,
+Before pushing, run `make check` (it refuses a dirty tree first, untracked
+files included, since `make check-repro` compares against
+`git archive HEAD`; gitignored paths such as `test_media/` do not count).
+It runs every Ubuntu CI check, `compile-all` and `make test-baseline` early
+to fail fast, otherwise in CI's order: `make lint`,
+`make build`, `make compile-all`, `make test`, `make test-shipped`, `make test-v4`,
 `make test-baseline`, `make check-tests-collected`, `make check-install-set`,
 `make sanitize`, `make harnesses`, the Windows cross-compile
-(`make cross`), `make check-repro`, and `zig build harnesses` to compile-check
+(`make cross`), the other claimed targets (`make cross-targets`),
+`make check-repro`, `zig build harnesses -Doptimize=ReleaseFast` to compile-check
 the four C harnesses
-under `tests/`. That last step installs nothing. Plain `zig build` installs
-only `mss32` and `include/mss.h`, skipping unused harness links.
-`make harnesses` runs `zig build install-harness`, which installs only
-`native_rib_test` and `plugins/mock.asi`. `make check-tests-collected`
+under `tests/`, a shipped-mode native rebuild, and the shipped-artifact
+check. Those last steps install nothing. Plain `zig build` installs
+only the library (`mss32.dll` on Windows, `libmss32.so` elsewhere; a native macOS build is refused in `build.zig`, so no `.dylib` is produced)
+and `include/mss.h`, plus `lib/mss32.lib` on Windows, skipping unused
+harness links. `make harnesses` runs `zig build install-harness -Doptimize=ReleaseFast`, which
+installs `native_rib_test` and `plugins/mock.asi` (and `test_media/` when
+present). `make check-tests-collected`
 verifies each declared `test "name"` appears in one of the two test binaries
 so missing imports cannot silently omit tests.
 
-`make lint` checks tool versions and reports missing tools. Required: Zig,
-Python 3.12 (`PYTHON_VERSION` in Makefile, `python3`/`python` on PATH),
-[ruff](https://docs.astral.sh/ruff/) 0.17.6,
-[yamllint](https://github.com/adrienverge/yamllint) 1.38.0, and
-[shellcheck](https://www.shellcheck.net/) 0.9.0. `make setup-tools` installs
-the two Python linters into `.venv-tools/` via `uv` (Make prepends it to
-recipe PATHs).
+`make lint` checks tool versions before running and names missing tools.
+Besides Zig it needs Python 3.12 (`PYTHON_VERSION` in the Makefile,
+`python3` or `python` on PATH),
+[ruff](https://docs.astral.sh/ruff/) 0.17.8,
+[yamllint](https://github.com/adrienverge/yamllint) 1.38.0 and
+[shellcheck](https://www.shellcheck.net/) 0.9.0 to lint `scripts/` and the
+workflows. `make setup-tools` uses `uv` to install the two Python linters in
+`.venv-tools/`. Make adds that venv to its recipes' PATH automatically.
 
 CI pins and SHA-256-verifies Zig (`ZIG_LINUX_SHA256`/`ZIG_WINDOWS_SHA256`),
 ShellCheck (`SHELLCHECK_SHA256`), and `uv` (`UV_SHA256`) before unpacking,
@@ -111,9 +123,11 @@ yamllint, and `src/mss.h` vs export-table parity across every `-Dmss-version`
 (undeclared symbols are reported as a coverage count; status in
 [docs/API_STATUS.md](docs/API_STATUS.md)).
 
-Every `scripts/` gate supports `-h`/`--help`, writes findings/summary to
-stdout, errors to stderr, and exits `0` (pass), `1` (failure), or `2` (bad
-invocation). `make help` lists each gate.
+Every gate under `scripts/` follows one contract: `-h`/`--help` prints its
+usage on stdout; a passing run prints its summary on stdout, while findings
+and any summary on failure go to stderr, as does a missing tool or unreadable
+file (the error that stopped it); exit 0 is a pass, 1 a check failure, 2 a bad
+invocation (usage on stderr). `make help` lists each gate and what it asserts.
 
 ### Running a subset of the tests
 
@@ -237,8 +251,9 @@ The optional second argument writes a `SHA256SUMS` covering exactly the
 archive entries for `sha256sum -c` after unpacking. The script creates the
 manifest directory. The archive directory must already exist. Every run
 writes `<output.zip>.sha256` beside the zip, and the release publishes both.
-Run `sha256sum -c <output.zip>.sha256` in the download directory to verify
-the zip before unpacking.
+Run `sha256sum -c <output.zip>.sha256` (BSD/macOS: `shasum -a 256 -c
+<output.zip>.sha256`) in the download directory to verify the zip before
+unpacking.
 
 The packager fixes entry order and timestamps (`SOURCE_DATE_EPOCH` in UTC,
 defaulting to the HEAD commit time) and strips host metadata. The release
@@ -251,12 +266,13 @@ and timezone. The release workflow also requires a byte-identical DLL
 when rebuilt from a second path with different locale and timezone.
 
 Vendored headers ship with `deps/SHA256SUMS` and `SBOM.cdx.json`, so
-`cd deps && sha256sum -c SHA256SUMS` passes after unpacking.
+`cd deps && sha256sum -c SHA256SUMS` (BSD/macOS: `shasum -a 256 -c
+SHA256SUMS`) passes after unpacking.
 `package_release.sh` stages only its listed entries. In CI, `make lint`
 runs `make check-release-archive` to verify that list includes every file
 recorded in `deps/SHA256SUMS` or linked by the shipped docs.
 
-Set `.version` in `build.zig.zon` and push the matching `v<version>` tag.
+Set the `.version` field in `build.zig.zon` and push the matching `v<version>` tag.
 The workflow rejects mismatches, builds and smoke-tests the DLL, checks
 archive reproducibility, and attests the archive before publishing the
 draft GitHub release so the attestation precedes downloads. Retry via
@@ -561,15 +577,16 @@ dependency to `build.zig.zon` with `zig fetch --save=openmiles <url>` or a
 
 ### Configuration
 
-Runtime configuration uses three process environment variables and no config
-file. Windows also uses `TMP` and `TEMP` through platform temp-directory
-resolution. Other environment variables have no effect.
+Runtime configuration uses no config file and five process environment
+variables in total: `OPENMILES_DEBUG`, `OPENMILES_LOG_PATH`, and `TMPDIR` on
+all platforms, plus `TMP` and `TEMP` on Windows through platform
+temp-directory resolution. Other environment variables have no effect.
 
 | Variable | Values | Default | Effect |
 |----------|--------|---------|--------|
 | `OPENMILES_DEBUG` | `1`/`0`, `true`/`false`, `yes`/`no`, `on`/`off`, any case, surrounding whitespace ignored | logging on in a Debug build, off otherwise | Verbose trace to the debug log and to the debugger, capped at 64 MiB |
-| `OPENMILES_LOG_PATH` | a file path, absolute or relative to the current directory, at most 1023 bytes | `openmiles.log` in the current directory | Where the debug log is written |
-| `TMPDIR` | an absolute directory path of at most 778 bytes | unused on Windows, the game directory on other systems | Where the in-memory ASI plugin image is unpacked before it is loaded |
+| `OPENMILES_LOG_PATH` | a file path, absolute or relative to the current directory, at most 1023 bytes, surrounding whitespace ignored; a device name (`NUL`, `CON`, `/dev/null`) is refused | `openmiles.log` in the current directory | Where the debug log is written, owner-only where the platform supports it; an existing symlink or non-regular file at the path is refused and logging stays console-only |
+| `TMPDIR` | an absolute directory path of at most 778 bytes | unused on Windows, `/tmp` on other systems | Where the in-memory ASI plugin image is unpacked before it is loaded |
 | `TMP`, then `TEMP` (Windows only) | a directory path, at most 259 UTF-16 units | the user profile directory | The same directory on Windows, through `GetTempPathW`; a `%TEMP%` too long to hold the image name is reported and the image goes to the game directory |
 
 Windows ignores `TMPDIR`; other platforms ignore `TMP`/`TEMP`. On Windows
@@ -577,14 +594,24 @@ Windows ignores `TMPDIR`; other platforms ignore `TMP`/`TEMP`. On Windows
 directory. Precedence: a valid exported value wins; an invalid exported value
 is reported on stderr and leaves the default in place; unset uses the default.
 
-An invalid `OPENMILES_DEBUG` (including empty) is reported on stderr and
-leaves the default in place, printing the resolved-configuration line beside
-it. An invalid `TMPDIR` (empty, too long, or relative) is reported only on the
-first open consulting it and falls back to the game directory; later opens fall
-back silently. An accepted temp dir that fails (absent, no room for image name
-under the path limit, or unwritable) also reports on stderr and falls back to
-the game directory (on Windows, naming whether `%TEMP%` exceeded `MAX_PATH`,
-failed path conversion, or was absent).
+An `OPENMILES_DEBUG` value outside that set (including an empty one) is
+reported on stderr and leaves the default in place, rather than silently
+meaning off; the resolved-configuration line below is still printed, so the
+default that stayed in place is visible beside the refusal. A rejected
+`TMPDIR` is reported only on the first open that consults it; later opens in
+the same process fall back silently. A `TMPDIR` that is empty, too long, or not absolute is reported the
+same way and the image goes to the game directory instead; surrounding
+whitespace in `TMPDIR` and `OPENMILES_LOG_PATH` is trimmed first, as for
+`OPENMILES_DEBUG`, so padding does not make an absolute path read as
+relative or name a different file. An accepted
+temporary directory that proves unusable (the platform resolves none, it leaves
+no room for the image name under the path limit, or the image cannot be
+written there) is also reported on stderr: each case ends with the image
+unpacked into the game directory, and an operator whose `TMPDIR` is wrong
+would otherwise never learn why. An unset `TMPDIR` on other platforms uses
+`/tmp` silently. On Windows the report names the cause it
+found, distinguishing a `%TEMP%` that does not fit `MAX_PATH`, one that will
+not convert to a path this build can use, and no temporary directory at all.
 
 `-Dmss-version` and `-Doptimize` are build-time options (`zig build --help`),
 not runtime configuration: the shipped DLL is the same build everywhere, and
@@ -602,8 +629,11 @@ existing directory, for example `set OPENMILES_LOG_PATH=C:\Games\openmiles.log` 
 `cmd`, or `$env:OPENMILES_LOG_PATH = 'C:\Games\openmiles.log'` in PowerShell.
 
 The first log line reports whether `OPENMILES_DEBUG` or the build default
-set logging, the append path, and the loaded DLL's `-Dmss-version`. Compare
-that version with the game's `OPENMILES_MSS_VERSION` to spot a mismatch.
+set logging, the resolved log path, and the loaded DLL's `-Dmss-version`.
+The path is named as appended to only when the run opened it (logging on);
+otherwise it is named as the file that would be appended to. Compare
+that version with the `OPENMILES_MSS_VERSION` define the game was
+compiled with to spot a mismatch.
 Exporting `OPENMILES_DEBUG` or `OPENMILES_LOG_PATH` also prints that line to
 stderr once, even when logging is off and there is no log file.
 
@@ -657,7 +687,7 @@ lifecycle against MSS SDK `wavefile.cpp`/`m3d.cpp`/`mssstrm.cpp`) in
 | Category | Status |
 |----------|--------|
 | Core System | Mostly implemented (some Windows/hardware-specific APIs are no-ops) |
-| Digital Audio (Samples & Streams) | Playback fully implemented; the per-object processor callbacks and the auto-service/buffer-size queries are stubs |
+| Digital Audio (Samples & Streams) | Playback fully implemented; the per-object processor callbacks are stored but not invoked, `AIL_auto_service_stream` is a no-op, and `AIL_minimum_sample_buffer_size` approximates the SDK hardware-derived size |
 | MIDI / XMIDI | Core playback fully implemented; DLS/SF2 loaded via TinySoundFont |
 | 3D Positional Audio | Fully implemented |
 | RIB / ASI Plugin System | Fully implemented |

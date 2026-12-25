@@ -56,6 +56,10 @@ def array_body(text: str, name: str) -> str:
     Covers a one-line list of bare names (`VERSIONS=(3 4)`) and a multi-line
     array of `'name|reason'` entries. The sweep avoids `declare -A`: macOS, a
     documented sweep host, ships bash 3.2 without associative arrays.
+
+    Raises:
+        ValueError: no such array in `text`.
+
     """
     match = re.search(rf"^(?:declare\s+-A\s+)?{name}=\((.*?)\)", text, re.MULTILINE | re.DOTALL)
     if not match:
@@ -65,12 +69,17 @@ def array_body(text: str, name: str) -> str:
 
 
 def parse_build_versions(text: str) -> dict[str, int]:
-    """Accepted -Dmss-version values, as {name: encoded}."""
+    """Return accepted -Dmss-version values, as {name: encoded}."""
     return {name: int(encoded) for name, encoded in BUILD_VERSION_RE.findall(text)}
 
 
 def parse_header_versions(text: str) -> set[int]:
-    """The encoded values scripts/check_header.py resolves the header for."""
+    """Return the encoded values scripts/check_header.py resolves the header for.
+
+    Raises:
+        ValueError: no SUPPORTED_VERSIONS list in `text`.
+
+    """
     match = HEADER_VERSIONS_RE.search(text)
     if not match:
         msg = "no SUPPORTED_VERSIONS list found in check_header.py"
@@ -79,7 +88,12 @@ def parse_header_versions(text: str) -> set[int]:
 
 
 def parse_script_entries(text: str, name: str) -> dict[str, str | None]:
-    """Entries of a shell array as {name: reason}, reason None when absent."""
+    """Return entries of a shell array as {name: reason}, reason None when absent.
+
+    Raises:
+        ValueError: an entry is unparsable, or the array is absent.
+
+    """
     entries = {}
     for line in array_body(text, name).splitlines():
         stripped = line.strip()
@@ -102,11 +116,15 @@ def parse_script_entries(text: str, name: str) -> dict[str, str | None]:
 
 
 def parse_header_error_versions(text: str) -> set[int]:
-    """The encoded values src/mss.h's #error names in its rejection message.
+    """Return the encoded values src/mss.h's #error names in its rejection message.
 
     The preprocessor cannot loop, so the #error text is a third copy of the
     accepted set; reading it back reports a version added to the map but not
     the header, instead of leaving it a consumer's compile error.
+
+    Raises:
+        ValueError: no OPENMILES_MSS_VERSION #error in `text`.
+
     """
     match = re.search(r'#error\s+"OPENMILES_MSS_VERSION must be one of ([\d,\s]+?)\s*\(', text)
     if not match:
@@ -116,7 +134,12 @@ def parse_header_error_versions(text: str) -> set[int]:
 
 
 def parse_header_default(text: str) -> int:
-    """The encoded value mss.h falls back to when a consumer defines none."""
+    """Return the encoded value mss.h falls back to when a consumer defines none.
+
+    Raises:
+        ValueError: no OPENMILES_MSS_VERSION default in `text`.
+
+    """
     match = re.search(r"^#define\s+OPENMILES_MSS_VERSION\s+(\d+)", text, re.MULTILINE)
     if not match:
         msg = "no OPENMILES_MSS_VERSION default in src/mss.h"
@@ -125,10 +148,14 @@ def parse_header_default(text: str) -> int:
 
 
 def parse_build_default(text: str) -> str:
-    """The -Dmss-version value build.zig takes when the caller names none.
+    """Return the -Dmss-version value build.zig takes when the caller names none.
 
     A plain `zig build` ships it, so a consumer compiling against the
     installed header with no -D defines must get the same build.
+
+    Raises:
+        ValueError: no default -Dmss-version in `text`.
+
     """
     match = re.search(
         r'b\.option\(\[\]const u8, "mss_version".*?orelse\s+"([^"]+)"', text, re.DOTALL
@@ -140,11 +167,15 @@ def parse_build_default(text: str) -> str:
 
 
 def parse_readme_versions(text: str) -> list[str]:
-    """The accepted set the README spells, in the order it lists it.
+    """Return the accepted set the README spells, in the order it lists it.
 
     Consumers pick a version from the README, not `zig build --help` (same
     set, from build.zig). A version in the build but not the README is
     undiscoverable.
+
+    Raises:
+        ValueError: no -Dmss-version list in `text`.
+
     """
     match = re.search(r"`-Dmss-version=<([^>]+)>`", text)
     if not match:
@@ -154,7 +185,12 @@ def parse_readme_versions(text: str) -> list[str]:
 
 
 def parse_readme_default(text: str) -> str:
-    """The default the README names beside that list."""
+    """Return the default the README names beside that list.
+
+    Raises:
+        ValueError: no default named beside that list in `text`.
+
+    """
     match = re.search(r"`-Dmss-version=<[^>]+>`\s*\(default `([^`]+)`\)", text)
     if not match:
         msg = "no default named beside the -Dmss-version list in README.md"
@@ -162,7 +198,9 @@ def parse_readme_default(text: str) -> str:
     return match.group(1)
 
 
-def header_problems(build_versions, header_versions, header_error_versions):
+def header_problems(
+    build_versions: dict[str, int], header_versions: set[int], header_error_versions: set[int]
+) -> list[str]:
     """Report every way the header's accepted set differs from the build's.
 
     Comparing the two header lists with each other catches one direction. The
@@ -187,7 +225,12 @@ def header_problems(build_versions, header_versions, header_error_versions):
     return problems
 
 
-def default_problems(build_versions, build_default, header_default, header_error_versions):
+def default_problems(
+    build_versions: dict[str, int],
+    build_default: str,
+    header_default: int,
+    header_error_versions: set[int],
+) -> list[str]:
     """Report the two defaults that have to name the same build.
 
     A consumer defining no version gets the header's default; a build naming
@@ -214,7 +257,7 @@ def default_problems(build_versions, build_default, header_default, header_error
     return problems
 
 
-def readme_problems(build_versions, build_default, readme):
+def readme_problems(build_versions: dict[str, int], build_default: str, readme: str) -> list[str]:
     """Report a README whose version list or default is not the build's.
 
     Consumers pick a version from the README, ahead of `zig build --help`
@@ -241,7 +284,8 @@ def readme_problems(build_versions, build_default, readme):
     return problems
 
 
-def main():
+def main() -> int:
+    """Run the gate: exit 0 when every value is swept or unswept, 1 when not."""
     parser = gate_parser(
         PROG,
         "Exit status: 0 every value is swept or declared unswept, 1 a value is not, "
@@ -255,9 +299,8 @@ def main():
     build_zig = BUILD_ZIG.read_text(encoding="utf-8")
     build_versions = parse_build_versions(build_zig)
     header_versions = parse_header_versions(CHECK_HEADER.read_text(encoding="utf-8"))
-    mss_h = MSS_H.read_text(encoding="utf-8")
-    header_error_versions = parse_header_error_versions(mss_h)
-    header_default = parse_header_default(mss_h)
+    header_error_versions = parse_header_error_versions(MSS_H.read_text(encoding="utf-8"))
+    header_default = parse_header_default(MSS_H.read_text(encoding="utf-8"))
     build_default = parse_build_default(build_zig)
     readme = README.read_text(encoding="utf-8")
     sweep_text = CHECK_ALL_VERSIONS.read_text(encoding="utf-8")
@@ -297,11 +340,14 @@ def main():
     for problem in problems:
         print(problem, file=sys.stderr)
 
+    # The coverage lines are the passing summary; on failure they join the
+    # findings on stderr, so stdout stays empty when the check fails.
+    stream = sys.stderr if problems else sys.stdout
     covered = sorted(swept & set(build_versions), key=lambda n: (build_versions[n], n))
-    print(f"swept against a reference DLL: {', '.join(covered)}")
+    print(f"swept against a reference DLL: {', '.join(covered)}", file=stream)
     gaps = sorted(set(build_versions) - swept, key=lambda n: (build_versions[n], n))
     if gaps:
-        print(f"no reference DLL: {', '.join(gaps)}")
+        print(f"no reference DLL: {', '.join(gaps)}", file=stream)
 
     return 1 if problems else 0
 

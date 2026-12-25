@@ -10,10 +10,18 @@ const io: std.Io = std.Io.Threaded.global_single_threaded.io();
 
 // Cap on the on-disk debug log. The file opens append-only (truncate = false),
 // so a long-running or repeatedly-loaded host would otherwise grow
-// openmiles.log without limit (multi-GB files seen in the field). At the cap,
-// console / OutputDebugString output continues but nothing more reaches disk.
+// openmiles.log without limit (multi-GB files seen in the field). At the cap
+// (and at max_debug_stream_units for the debug stream) console output
+// continues but nothing more reaches disk or the debug stream.
 // OPENMILES_DEBUG controls enabling; this only caps the file size.
 const max_log_bytes: u64 = 64 * 1024 * 1024; // 64 MiB
+
+// Cap on the Windows OutputDebugString sink, in wide units. The file sink
+// stops at max_log_bytes, but the debug stream previously ran uncapped:
+// a hostile asset name logged per record could grow every attached
+// debugger's buffer without limit. At the cap the stream goes silent;
+// file/console continue.
+const max_debug_stream_units: u64 = max_log_bytes;
 
 /// Log file when OPENMILES_LOG_PATH is unset; relative, so it lands in the
 /// current directory.
@@ -44,8 +52,12 @@ const max_log_body_bytes = max_log_record_bytes - stamp_bytes;
 
 var log_file: ?std.Io.File = null;
 var log_offset: u64 = 0;
+/// Wide units sent to the Windows debug stream so far this init; emit()
+/// advances it under `mutex` and stops the stream at
+/// max_debug_stream_units. Reset by deinit.
+var debug_stream_offset: u64 = 0;
 // Staged file writes, flushed when full or at deinit. emit() runs on game
-// and audio threads (161 call sites, diagnostics from the render path
+// and audio threads (hundreds of call sites, diagnostics from the render path
 // included); a synchronous writePositionalAll per record put a disk wait
 // on those threads. Records are still formatted and sanitized on the
 // caller, so only the write moves off the per-record path; the flush the
@@ -112,7 +124,7 @@ fn parseDebugFlag(value: []const u8) ?bool {
     // launcher environment, and reading it as off hides that. Surrounding
     // whitespace is trimmed: `OPENMILES_DEBUG=" 1 "` from a launcher that
     // quotes or pads its exports is the documented value, not a typo.
-    const trimmed = std.mem.trim(u8, value, " \t\r\n");
+    const trimmed = wide.trimUnicodeSpace(value);
     if (trimmed.len == 0) return null;
     for (debug_on_values) |v| if (std.ascii.eqlIgnoreCase(trimmed, v)) return true;
     for (debug_off_values) |v| if (std.ascii.eqlIgnoreCase(trimmed, v)) return false;
@@ -152,40 +164,131 @@ fn applyBuildDefaults() void {
     setDefaultLogPath();
 }
 
+/// Whether `value` names a DOS/Windows device or a POSIX device node the log
+/// must not open: the final component's stem is CON/PRN/AUX/NUL/CLOCK$/
+/// COM1-9/LPT1-9 (case-insensitive, trailing dot/space stripped as Windows
+/// strips them, stem ending at the first '.' or ':' so an NTFS stream
+/// spelling "CON:stream" is the device, not a file), or the path is exactly
+/// a well-known device node
+/// (/dev/null, /dev/zero, /dev/full, /dev/stdout, /dev/stderr, /dev/stdin,
+/// /dev/tty, /dev/console, /dev/ptmx, /dev/random, /dev/urandom, a
+/// /dev/ttyN terminal, or under /dev/pts/ or /dev/fd/). Checked lexically,
+/// before any stat: `openLog` re-verifies a regular file by inode, but a
+/// device node stats as its kind and a FIFO as a pipe, both refused there
+/// only after an open that can block. A bare `null.log` is a regular file
+/// name, not the device, so only the exact node and stem forms refuse.
+fn isDeviceLogPath(value: []const u8) bool {
+    if (std.mem.startsWith(u8, value, "/dev/")) {
+        const node = value[5..];
+        if (std.mem.startsWith(u8, node, "pts/") or std.mem.startsWith(u8, node, "fd/")) return true;
+        if (node.len == 0 or std.mem.indexOfAny(u8, node, "/\\") != null) {
+            if (std.mem.eql(u8, node, "pts") or std.mem.eql(u8, node, "fd")) return true;
+        } else {
+            const named = [_][]const u8{ "null", "zero", "full", "stdout", "stderr", "stdin", "tty", "console", "ptmx", "random", "urandom" };
+            for (named) |n| {
+                if (std.mem.eql(u8, node, n)) return true;
+            }
+            if (node.len > 3 and std.ascii.startsWithIgnoreCase(node, "tty")) {
+                var all_digits = true;
+                for (node[3..]) |c| {
+                    if (c < '0' or c > '9') all_digits = false;
+                }
+                if (all_digits) return true;
+            }
+        }
+    }
+    const base = if (std.mem.lastIndexOfAny(u8, value, "/\\")) |sep| value[sep + 1 ..] else value;
+    if (base.len == 0) return false;
+    var stem_end = std.mem.indexOfAny(u8, base, ".:") orelse base.len;
+    while (stem_end > 0 and (base[stem_end - 1] == ' ' or base[stem_end - 1] == '.')) stem_end -= 1;
+    const stem = base[0..stem_end];
+    const fixed = [_][]const u8{ "CON", "PRN", "AUX", "NUL", "CLOCK$" };
+    for (fixed) |d| {
+        if (std.ascii.eqlIgnoreCase(stem, d)) return true;
+    }
+    if (stem.len != 4) return false;
+    if (!std.ascii.startsWithIgnoreCase(stem, "COM") and !std.ascii.startsWithIgnoreCase(stem, "LPT")) return false;
+    return stem[3] >= '1' and stem[3] <= '9';
+}
+
 /// Install `value` as the log path, or keep the default and say why. Empty
 /// and oversized values are misconfiguration, not a request to write nowhere.
+/// A value resolving to a device or pipe (CON, NUL, /dev/null, a FIFO) is
+/// refused too: logging appends to it without following a link check that
+/// cannot tell a device sink from its node, silently discarding the only
+/// trace a failure leaves and, for a FIFO, blocking the caller thread on the
+/// open. The path still names where the operator asked to log, so a device
+/// refusal, unlike empty/oversized, is reported with the scrubbed path.
 fn applyLogPath(value: []const u8) void {
     log_path_from_env = true;
-    if (value.len == 0 or value.len >= max_log_path_bytes) {
+    // Whitespace-only is the same broken export as empty (a launcher padding
+    // `OPENMILES_LOG_PATH=`), not a file named " ": the DEBUG sibling trims
+    // and refuses it, and a spaces-only name would create that file instead
+    // of reporting the misconfiguration. Surrounding padding is trimmed
+    // before use, as for OPENMILES_DEBUG and TMPDIR: a padded
+    // `OPENMILES_LOG_PATH=" /tmp/om.log "` from a launcher that quotes or
+    // pads its exports names `/tmp/om.log`, not a file with those spaces,
+    // and must not slip past the device check trimmed-only.
+    const trimmed = wide.trimUnicodeSpace(value);
+    if (trimmed.len == 0) {
         std.debug.print(
-            "openmiles: ignoring OPENMILES_LOG_PATH ({s}); using {s} in the current directory\n",
-            .{ if (value.len == 0) "empty" else "too long", default_log_name },
+            "openmiles: ignoring OPENMILES_LOG_PATH (empty); using {s} in the current directory\n",
+            .{default_log_name},
         );
         setDefaultLogPath();
         return;
     }
-    @memcpy(log_path_buf[0..value.len], value);
-    log_path_len = value.len;
+    if (trimmed.len < max_log_path_bytes and isDeviceLogPath(trimmed)) {
+        var buf: [max_log_path_bytes]u8 = undefined;
+        std.debug.print(
+            "openmiles: ignoring OPENMILES_LOG_PATH='{s}': names a device, not a regular file; using {s} in the current directory\n",
+            .{ scrubbedCopy(&buf, value), default_log_name },
+        );
+        setDefaultLogPath();
+        return;
+    }
+    if (trimmed.len >= max_log_path_bytes) {
+        std.debug.print(
+            "openmiles: ignoring OPENMILES_LOG_PATH (too long); using {s} in the current directory\n",
+            .{default_log_name},
+        );
+        setDefaultLogPath();
+        return;
+    }
+    @memcpy(log_path_buf[0..trimmed.len], trimmed);
+    log_path_len = trimmed.len;
 }
 
 /// Copy `text` into `dest` scrubbed like a log record (control, bidi, and
 /// zero-width characters neutralized to '.'), returning the bytes written.
 /// For `AIL_last_error`/`AIL_file_error` strings, which name paths a caller
-/// (or a level string) supplied and a log or UI may render verbatim.
+/// (or a level string) supplied and a log or UI may render verbatim. The
+/// cut backs off a split multi-byte sequence: a lead byte at the end names
+/// no character and would print as invalid UTF-8.
 pub fn scrubErrorCopy(dest: []u8, text: []const u8) []const u8 {
     const n = @min(text.len, dest.len);
     @memcpy(dest[0..n], text[0..n]);
-    return dest[0..sanitizeText(dest[0..n])];
+    var cut = dest[0..sanitizeText(dest[0..n])];
+    if (cut.len > 0) {
+        var start = cut.len - 1;
+        while (start > 0 and (cut[start] & 0xC0) == 0x80) : (start -= 1) {}
+        if (std.unicode.utf8ByteSequenceLength(cut[start]) catch 1 > cut.len - start) {
+            cut = cut[0..start];
+        }
+    }
+    return cut;
 }
 
 /// Copy `text` into `buf` scrubbed like a log record, returning the slice to
 /// print. Copy first: scrubbing in place would corrupt the caller's bytes.
 const scrubbedCopy = scrubErrorCopy;
 
-/// A freshly created log is owner-only (0600, not the umask default), like the
-/// temp ASI image: it records paths a game named, another local user's
-/// information on a shared host. An existing file keeps its permissions:
-/// tightening them is a chmod the owner did not ask for.
+/// A log is owner-only (0600, not the umask default), like the temp ASI
+/// image: it records paths a game named, another local user's information
+/// on a shared host. An existing file is tightened to the same mode on its
+/// opened handle (never by path, so a swapped link cannot retarget the
+/// chmod): a pre-existing 0644 log must not stay world-readable just
+/// because it predates this build.
 const log_file_permissions: std.Io.File.Permissions = if (builtin.os.tag == .windows)
     .default_file
 else
@@ -245,9 +348,21 @@ fn openLog(path: []const u8) ?std.Io.File {
             file.close(io);
             return null;
         }
-    } else |_| {
+    } else |err| {
+        var buf: [max_log_path_bytes]u8 = undefined;
+        std.debug.print("openmiles: cannot stat opened '{s}' for appending ({t}); console only\n", .{ scrubbedCopy(&buf, path), err });
         file.close(io);
         return null;
+    }
+    // Tighten a pre-existing file on the verified handle (POSIX only; the
+    // Windows ACL default is already owner-scoped). A failure leaves the
+    // append open: refusing to log would hide the diagnostic it protects,
+    // and the created-file path already applied 0600.
+    if (builtin.os.tag != .windows and builtin.os.tag != .uefi) {
+        file.setPermissions(io, log_file_permissions) catch |err| {
+            var buf: [max_log_path_bytes]u8 = undefined;
+            std.debug.print("openmiles: cannot tighten permissions on '{s}' ({t}); appending anyway\n", .{ scrubbedCopy(&buf, path), err });
+        };
     }
     return file;
 }
@@ -326,7 +441,12 @@ pub fn init() void {
                     reportDebugIgnored("not valid UTF-8");
                 },
             }
-        } else |_| {}
+        } else |_| {
+            // The name is ASCII and fits name_wbuf, so a failure here is a
+            // conversion bug, not a bad environment: say the build default
+            // stayed rather than reading a set OPENMILES_DEBUG as unset.
+            reportDebugIgnored("OPENMILES_DEBUG could not be read");
+        }
         if (wide.toWide("OPENMILES_LOG_PATH", &name_wbuf)) |name| {
             var path_w: [max_log_path_bytes]u16 = undefined;
             var path_utf8: [max_log_path_bytes * 3]u8 = undefined;
@@ -346,13 +466,33 @@ pub fn init() void {
                     setDefaultLogPath();
                 },
             }
-        } else |_| {}
+        } else |_| {
+            log_path_from_env = true;
+            std.debug.print(
+                "openmiles: ignoring OPENMILES_LOG_PATH (could not be read); using {s} in the current directory\n",
+                .{default_log_name},
+            );
+            setDefaultLogPath();
+        }
     } else {
+        // Bounded like TMPDIR and the Windows reads above: an unterminated
+        // or oversized export must not drive `std.mem.span` past the
+        // environment block. OPENMILES_DEBUG refuses without echoing (the
+        // Windows too-long arm); OPENMILES_LOG_PATH refuses via the
+        // >= max_log_path_bytes arm, so both report the same way.
         if (std.c.getenv("OPENMILES_DEBUG")) |val_ptr| {
-            applyDebugEnvValue(std.mem.span(@as([*:0]const u8, val_ptr)));
+            if (limits.boundedCString(@ptrCast(val_ptr), max_echoed_debug_value + 2)) |val| {
+                applyDebugEnvValue(val);
+            } else {
+                reportDebugIgnored(std.fmt.comptimePrint("longer than {d} characters", .{max_echoed_debug_value + 1}));
+            }
         }
         if (std.c.getenv("OPENMILES_LOG_PATH")) |val_ptr| {
-            applyLogPath(std.mem.span(@as([*:0]const u8, val_ptr)));
+            if (limits.boundedCString(@ptrCast(val_ptr), max_log_path_bytes)) |val| {
+                applyLogPath(val);
+            } else {
+                applyLogPath(&@as([max_log_path_bytes]u8, @splat('x')));
+            }
         }
     }
 
@@ -400,6 +540,7 @@ pub fn deinit() void {
     emit_dropped_reported.store(false, .release);
     config_line_reported = false;
     wide_error_reported.store(false, .release);
+    debug_stream_offset = 0;
     // The flag describes the environment of the run just ended. Carried into
     // the next init, it would make a run that exported nothing print a
     // configuration line with no exporter to explain it.
@@ -408,10 +549,21 @@ pub fn deinit() void {
 }
 
 /// The effective configuration in one line: debug log on/off, what decided it,
-/// the build mode, the mss_version, the file appended to, and its cap.
+/// the build mode, the build version and mss_version, whether the resolved
+/// file is actually appended to, and its cap. The version joins mss_version
+/// because two builds at the same -Dmss-version are otherwise indistinguishable
+/// in the log: a support report naming only the ABI version still leaves which
+/// build ran to guesswork.
 ///
 /// One formatter for both sinks, so the log record and stderr echo cannot drift.
-const config_line_fmt = "openmiles: debug log {s}, enabled by {s} ({s} build, default {s}), mss_version {d}, appending to '{s}', cap {d} bytes, stamps are UTC ISO 8601 with milliseconds\n";
+const config_line_fmt = "openmiles: debug log {s}, enabled by {s} ({s} build, default {s}), version {s}, mss_version {d}, {s} '{s}', cap {d} bytes, stamps are UTC ISO 8601 with milliseconds\n";
+
+/// Buffer for the stderr echo of the configuration line. The echo is not a
+/// log record, so it is not bound by max_log_body_bytes: the longest accepted
+/// log path renders past that budget, and the echo is the only place the
+/// resolved configuration of a logging-off run can be read. Sized for the
+/// longest path plus the line's fixed text, source, mode, and version.
+const max_config_echo_bytes = max_log_path_bytes + 512;
 
 /// Whether a configuration-line render failure was already reported on
 /// stderr. The line renders before every requested record (and once per
@@ -431,7 +583,12 @@ fn writeConfigLine(buf: []u8) []const u8 {
         debug_source,
         @tagName(builtin.mode),
         if (build_default_debug) "on" else "off",
+        build_options.version,
         build_options.mss_version,
+        // Name the resolved file only when this run appends to it (logging on
+        // and openLog left a handle): logging off appends nowhere, and a
+        // failed open is console-only (its refusal already named the path).
+        if (@atomicLoad(bool, &debug_enabled, .acquire) and log_file != null) "appending to" else "would append to",
         logPath(),
         max_log_bytes,
     }) catch |err| {
@@ -457,6 +614,12 @@ fn writeConfigLine(buf: []u8) []const u8 {
 /// build, and nothing in the loaded image confirms the two agree. The log is
 /// where a mismatch becomes visible.
 fn logConfigOnce() void {
+    // Fast path: once claimed, every later record skips the lock. The claim
+    // is stored before the render starts, so a reader that sees it true
+    // needs nothing the render produces; the lock below still serializes
+    // the one claiming render. Without this, every log() call (161 sites,
+    // audio thread included) blocks on `mutex` behind an emit() flush.
+    if (@atomicLoad(bool, &config_logged, .acquire)) return;
     // Claim under `mutex`: the claim check, the render (which reads the path
     // buffer and debug_source init() writes under the same lock), and the
     // flag store must be one step, or two racing log() calls both render
@@ -491,26 +654,65 @@ fn echoConfigOnce() void {
     // so the flag check and the render cannot interleave with init's writes.
     if (@atomicLoad(bool, &config_echoed, .acquire)) return;
     @atomicStore(bool, &config_echoed, true, .release);
-    var line_buf: [max_log_body_bytes]u8 = undefined;
+    // The echo is outside the record budget (see max_config_echo_bytes): a
+    // logging-off run has no log to read this from, so the longest accepted
+    // path must still render here rather than drop to the render-failure line.
+    var line_buf: [max_config_echo_bytes]u8 = undefined;
     const line = writeConfigLine(&line_buf);
     if (line.len == 0) return;
     std.debug.print("{s}", .{line});
 }
 
-/// Scrub control (CR/LF/ESC/C1 like U+009B) and invisible formatting chars
-/// (bidi overrides, ZWJ, BOM) in untrusted substrings before logging, leaving
-/// only the call-site record LF as framing. Multi-byte chars become '.'.
-/// Returns the scrubbed length.
+/// Neutralize control and invisible characters in an untrusted substring (a
+/// path, a VFS name, an error string) before it is written to the log.
+///
+/// A filename carrying CR, ESC, or a bare LF can end the record early and
+/// forge the next, so a reader (or downstream log shipper) sees a line the
+/// library never wrote. Only the record's terminating LF (added by the
+/// formatting call site) is framing; an LF inside the message is neutralized
+/// like CR, since it is indistinguishable from one a name smuggled in. C1
+/// controls are terminal controls like ESC, two UTF-8 bytes each, so a
+/// bytewise pass missed them: CSI (U+009B) moves the cursor as ESC does.
+/// Invisible formatting characters (bidi overrides, zero-width joiners, the
+/// BOM) are not controls, but a name carrying U+202E renders reversed in
+/// whatever reads the log.
+///
+/// Returns the scrubbed length: a neutralized character (or a byte that is
+/// not valid UTF-8) becomes '.', so every sink reports valid UTF-8.
 fn sanitizeText(text: []u8) usize {
     var read: usize = 0;
     var write: usize = 0;
     while (read < text.len) {
-        const width = std.unicode.utf8ByteSequenceLength(text[read]) catch 1;
-        const end = @min(read + width, text.len);
+        // ASCII fast path: the byte is its own codepoint, so the decode
+        // below would only re-derive it. Neutralization for ASCII is
+        // exactly tab-and-printable passes, C0/DEL becomes '.', matching
+        // neutralizeCodepoint (its C1/bidi sets start at 0x80).
+        const b = text[read];
+        if (b < 0x80) {
+            if (b == '\t' or (b >= 0x20 and b != 0x7f)) {
+                text[write] = b;
+            } else {
+                text[write] = '.';
+            }
+            read += 1;
+            write += 1;
+            continue;
+        }
+        const width = std.unicode.utf8ByteSequenceLength(text[read]) catch {
+            text[write] = '.';
+            read += 1;
+            write += 1;
+            continue;
+        };
+        if (width > text.len - read) {
+            text[write] = '.';
+            read += 1;
+            write += 1;
+            continue;
+        }
+        const end = read + width;
         const cp = std.unicode.utf8Decode(text[read..end]) catch {
-            // Not a character: kept as is; the input was already broken and
-            // the log is not where to repair it.
-            text[write] = text[read];
+            text[write] = '.';
             read += 1;
             write += 1;
             continue;
@@ -537,6 +739,13 @@ const bidi_format_first: u21 = 0x202a;
 const bidi_format_last: u21 = 0x202e;
 const bidi_isolate_first: u21 = 0x2066;
 const bidi_isolate_last: u21 = 0x2069;
+// Deprecated symmetric-swap / Arabic-shaping / digit-shape controls: same
+// rendering-spoof class, never legitimate in a name or record.
+const bidi_deprecated_first: u21 = 0x206a;
+const bidi_deprecated_last: u21 = 0x206f;
+// Line/paragraph separators break records in readers that split on them.
+const line_separator: u21 = 0x2028;
+const paragraph_separator: u21 = 0x2029;
 
 fn neutralizeCodepoint(cp: u21) bool {
     // Tab is harmless; LF is in the C0 set below. Only a call site's
@@ -547,6 +756,8 @@ fn neutralizeCodepoint(cp: u21) bool {
     if (cp >= c1_first and cp <= c1_last) return true;
     if (cp >= bidi_format_first and cp <= bidi_format_last) return true;
     if (cp >= bidi_isolate_first and cp <= bidi_isolate_last) return true;
+    if (cp >= bidi_deprecated_first and cp <= bidi_deprecated_last) return true;
+    if (cp == line_separator or cp == paragraph_separator) return true;
     // ZERO WIDTH SPACE / NON-JOINER / JOINER, WORD JOINER, BOM.
     if (cp == 0x200b or cp == 0x200c or cp == 0x200d or cp == 0x2060 or cp == 0xfeff) return true;
     // LRM/RLM and Arabic letter mark: bidi controls like the overrides above.
@@ -732,6 +943,14 @@ fn writeFileLocked(f: std.Io.File, bytes: []const u8) !void {
 fn flushStageLocked() void {
     if (log_file) |f| {
         if (log_stage_len == 0) return;
+        // The cap is checked at emit, but staged bytes drain here after
+        // log_offset may have advanced to the cap: writing them whole
+        // would grow the file past max_log_bytes. Over-cap bytes drop
+        // whole (no split record), as a spill overflow does.
+        if (log_offset >= max_log_bytes or @as(u64, log_stage_len) > max_log_bytes - log_offset) {
+            log_stage_len = 0;
+            return;
+        }
         writeFileLocked(f, log_stage[0..log_stage_len]) catch return;
         log_offset += log_stage_len;
         log_stage_len = 0;
@@ -758,6 +977,12 @@ fn flushAllLocked() void {
     const f = log_file orelse return;
     if (log_stage_len > 0) flushStageLocked();
     if (log_spill_len > 0) {
+        // Same cap as flushStageLocked: spill bytes staged while under
+        // the cap must not write past it when drained.
+        if (log_offset >= max_log_bytes or @as(u64, log_spill_len) > max_log_bytes - log_offset) {
+            log_spill_len = 0;
+            return;
+        }
         writeFileLocked(f, log_spill[0..log_spill_len]) catch return;
         log_offset += log_spill_len;
         log_spill_len = 0;
@@ -765,7 +990,7 @@ fn flushAllLocked() void {
 }
 
 fn emit(out: []const u8) void {
-    // Render path and audio callbacks log through here (161 call sites).
+    // Render path and audio callbacks log through here (hundreds of call sites).
     // Blocking on the mutex behind a flushStageLocked disk write waits the
     // audio thread for a journal record, so a contended emit drops: the
     // record is diagnostics, the deadline is not. Counted once on stderr
@@ -789,8 +1014,12 @@ fn emit(out: []const u8) void {
         // sinks disagree. OutputDebugStringW has no encoding fallback, so the
         // cut is at the first non-character byte (a record opening with one
         // keeps only the marker).
-        if (wide.toWide(out, &w_buf)) |w| {
+        if (debug_stream_offset >= max_debug_stream_units) {
+            // Silent past the cap: per-record notices would themselves be
+            // unbounded output. File/console sinks continue.
+        } else if (wide.toWide(out, &w_buf)) |w| {
             OutputDebugStringW(w.ptr);
+            debug_stream_offset += w.len;
         } else |orig_err| {
             // The cut prefix is valid UTF-8, so its conversion can fail only
             // with NoSpaceLeft; emitting just "\n" would be meaningless. Emit
@@ -805,6 +1034,7 @@ fn emit(out: []const u8) void {
             const lossy_len = cut.len + marker.len;
             if (wide.toWide(lossy[0..lossy_len], &w_buf)) |w| {
                 OutputDebugStringW(w.ptr);
+                debug_stream_offset += w.len;
             } else |cut_err| {
                 if (!wide_error_reported.load(.acquire)) {
                     wide_error_reported.store(true, .release);
@@ -816,7 +1046,17 @@ fn emit(out: []const u8) void {
                 std.debug.print("openmiles: log record cut at first invalid byte for debug stream ({any}); full record is in the file sink\n", .{orig_err});
             }
         }
-    } else {
+    } else if (@atomicLoad(bool, &debug_enabled, .acquire) or log_file == null) {
+        // log() gates on debug_enabled, so records reach emit only when
+        // logging is on (or via logConfigOnce). Direct emit callers in
+        // tests stage into log_file with logging off, where the console
+        // copy would flood stderr and make Zig print a spurious
+        // "failed command" line on an otherwise passing run. Gate the
+        // console sink on debug_enabled, except when no file sink exists
+        // and logging was never initialized (initialized false, the
+        // pre-init direct-emit case): there the record has nowhere else
+        // to go, matching the log()-before-init path that init()s first.
+        // Tests that set log_file explicitly get file staging only.
         std.debug.print("{s}", .{out});
     }
 
@@ -870,8 +1110,19 @@ test "OPENMILES_LOG_PATH selects the file and rejects an empty or oversized valu
     try testing.expectEqualStrings("traces/om.log", logPath());
     applyLogPath("");
     try testing.expectEqualStrings(default_log_name, logPath());
+    // Whitespace-only reads as the same broken export as empty, as for
+    // OPENMILES_DEBUG: a file named " " is not what a padded empty export meant.
+    for ([_][]const u8{ " ", "  ", "\t", " \r\n" }) |blank| {
+        applyLogPath(blank);
+        try testing.expectEqualStrings(default_log_name, logPath());
+    }
     applyLogPath(&@as([max_log_path_bytes]u8, @splat('p')));
     try testing.expectEqualStrings(default_log_name, logPath());
+    // Surrounding padding is trimmed before use, as for OPENMILES_DEBUG and
+    // TMPDIR: a padded export names the trimmed path, not a file whose name
+    // carries the launcher's spaces.
+    applyLogPath(" \t/var/tmp/openmiles.log\r\n");
+    try testing.expectEqualStrings("/var/tmp/openmiles.log", logPath());
     applyLogPath("/var/tmp/openmiles.log");
     try testing.expectEqualStrings("/var/tmp/openmiles.log", logPath());
     // Boundary: one byte under the buffer is the longest path the README
@@ -881,6 +1132,40 @@ test "OPENMILES_LOG_PATH selects the file and rejects an empty or oversized valu
     try testing.expectEqual(max_log_path_bytes - 1, logPath().len);
     applyLogPath(&@as([max_log_path_bytes]u8, @splat('p')));
     try testing.expectEqualStrings(default_log_name, logPath());
+}
+
+test "OPENMILES_LOG_PATH naming a device keeps the default log path" {
+    setDefaultLogPath();
+    for ([_][]const u8{ "NUL", "nul", "CON", "aux.log", "nul.log", "COM1", "lpt9.txt", "/dev/null", "/dev/zero", "/dev/stdout", "/dev/tty1", "/dev/pts/3", "con .log", "nul." }) |v| {
+        applyLogPath(v);
+        try testing.expectEqualStrings(default_log_name, logPath());
+    }
+    // A regular file whose stem merely begins a device name is not a device.
+    for ([_][]const u8{ "console.log", "/dev/null.log", "null.log", "/var/tmp/openmiles.log", "traces/om.log" }) |v| {
+        applyLogPath(v);
+        try testing.expectEqualStrings(v, logPath());
+    }
+    // Padding does not disguise a device: a launcher-padded " NUL" (or the
+    // trailing-space form the sibling DEBUG check trims) is still the
+    // device, not a file named with a leading space on Windows.
+    for ([_][]const u8{ " NUL", "NUL ", " nul ", "\t/dev/null" }) |v| {
+        applyLogPath(v);
+        try testing.expectEqualStrings(default_log_name, logPath());
+    }
+    // An NTFS stream spelling of a device is still the device: Windows
+    // resolves "CON:stream" (and "NUL:stream", "COM1:x") to the device,
+    // so the stem ends at ':' as it does at '.'. A colon in an ordinary
+    // file name is not a stream on POSIX and its stem is not a device,
+    // so it stays accepted there.
+    for ([_][]const u8{ "CON:stream", "NUL:stream", "COM1:x", "con :stream", "\\\\server\\share\\NUL:stream" }) |v| {
+        applyLogPath(v);
+        try testing.expectEqualStrings(default_log_name, logPath());
+    }
+    for ([_][]const u8{"trace:2026.log"}) |v| {
+        applyLogPath(v);
+        try testing.expectEqualStrings(v, logPath());
+    }
+    setDefaultLogPath();
 }
 
 test "the configuration line fits behind the stamp it is written with" {
@@ -926,6 +1211,10 @@ test "an unrecognized OPENMILES_DEBUG is rejected, not read as off" {
     try testing.expectEqual(true, parseDebugFlag(" 1 ").?);
     try testing.expectEqual(true, parseDebugFlag("\tTRUE\n").?);
     try testing.expectEqual(false, parseDebugFlag(" off ").?);
+    // NBSP and other Unicode spaces pad exports the same way (a launcher
+    // or .bat file carrying a no-break space must not read as a typo).
+    try testing.expectEqual(true, parseDebugFlag("\u{00a0}1\u{2003}").?);
+    try testing.expectEqual(false, parseDebugFlag("\u{202f}off\u{3000}").?);
 }
 
 test "a rejected OPENMILES_DEBUG leaves the build default in place" {
@@ -973,8 +1262,15 @@ test "the effective configuration names the source, the version and the file" {
     // The mode is named so a figure or log read from this run cannot be
     // mistaken for the shipped ReleaseFast build.
     try testing.expect(std.mem.indexOf(u8, line, @tagName(builtin.mode)) != null);
+    // The build version is named beside mss_version: it is the only field
+    // that separates two builds at the same -Dmss-version, so dropping it
+    // would leave a log unable to say which build produced it.
+    try testing.expect(std.mem.indexOf(u8, line, build_options.version) != null);
     try testing.expect(std.mem.indexOf(u8, line, "mss_version") != null);
     try testing.expect(std.mem.indexOf(u8, line, "traces/config.log") != null);
+    // Logging off appends nowhere: the line must not claim it does, or an
+    // operator diffing runs reads a file this run never wrote.
+    try testing.expect(std.mem.indexOf(u8, line, "would append to 'traces/config.log'") != null);
 
     // Set by the environment, the line says so instead of leaving the reader
     // to guess whether the export or the build default decided.
@@ -1043,6 +1339,20 @@ test "a log path from the environment owes a configuration echo" {
     applyLogPath("");
     try testing.expect(log_path_from_env);
     try testing.expectEqualStrings(default_log_name, logPath());
+}
+
+test "the longest accepted log path still renders on the stderr echo" {
+    // The echo is the only resolved-configuration record a logging-off run
+    // gets. Rendering it into the per-record budget drops the longest paths
+    // applyLogPath accepts, leaving that run with no echo at all.
+    defer setDefaultLogPath();
+    const longest = &@as([max_log_path_bytes - 1]u8, @splat('p'));
+    applyLogPath(longest);
+    try testing.expectEqual(max_log_path_bytes - 1, logPath().len);
+    var echo_buf: [max_config_echo_bytes]u8 = undefined;
+    const line = writeConfigLine(&echo_buf);
+    try testing.expect(line.len != 0);
+    try testing.expect(std.mem.indexOf(u8, line, longest) != null);
 }
 
 test "the stated build default is the default init applies" {
@@ -1134,7 +1444,12 @@ test "log text from an untrusted name cannot forge a record" {
 
 test "a formatted record keeps its own terminator but not a smuggled line" {
     var rec: [max_log_record_bytes]u8 = undefined;
-    // The call site's trailing LF survives; the argument's LF is neutralized.
+    // The call site's trailing LF survives; an argument LF is neutralized.
+    // Line/paragraph separators and deprecated bidi controls (U+206A..U+206F)
+    // carry the same record-splitting/spoofing class as LF and U+202E.
+    var sepname = "a\u{2028}b\u{2029}c\u{206E}d\u{206A}e".*;
+    const sepout = &sepname;
+    try testing.expectEqualStrings("a.b.c.d.e", sepout[0..sanitizeText(&sepname)]);
     const out = formatRecord(&rec, "loaded '{s}'\n", .{"evil.wav\n2026-01-01T00:00:00.000Z openmiles: forged"});
     try testing.expectEqualStrings(
         "loaded 'evil.wav.2026-01-01T00:00:00.000Z openmiles: forged'\n",
@@ -1169,6 +1484,18 @@ test "non-ascii text in a name survives the scrub" {
     try testing.expectEqualStrings("Juegos/Aventura Épica 🎮.asi", out[0..sanitizeText(&name)]);
 }
 
+test "scrubErrorCopy cuts on a character boundary" {
+    // 15 ASCII bytes then U+00E9 (2 bytes): a 16-byte dest keeps only the
+    // lead, neutralized to '.', still a boundary and valid UTF-8.
+    var buf: [16]u8 = undefined;
+    const out = scrubErrorCopy(&buf, "0123456789abcde\u{00E9}XYZ");
+    try testing.expectEqualStrings("0123456789abcde.", out);
+    try testing.expect(std.unicode.Utf8View.init(out) catch null != null);
+    // A complete sequence at the cut stays whole.
+    var buf2: [17]u8 = undefined;
+    try testing.expectEqualStrings("0123456789abcde\u{00E9}", scrubErrorCopy(&buf2, "0123456789abcde\u{00E9}XYZ"));
+}
+
 test "stderr diagnostics scrub control characters like log records" {
     var buf: [128]u8 = undefined;
     const scrubbed = scrubbedCopy(&buf, "bad\nopenmiles: forged\x1b[2K");
@@ -1180,10 +1507,37 @@ test "stderr diagnostics scrub control characters like log records" {
     try testing.expectEqualStrings("a\nb", src);
 }
 
-test "a byte that is not a character is kept as it came in" {
+test "a byte that is not a character is neutralized like a control" {
+    // 0xFF names no character: '.' like a control, never invalid UTF-8 out.
     var name = [_]u8{ 'a', 0xff, 'b' };
     try testing.expectEqual(@as(usize, 3), sanitizeText(&name));
-    try testing.expectEqualSlices(u8, &.{ 'a', 0xff, 'b' }, &name);
+    try testing.expectEqualSlices(u8, "a.b", &name);
+    try testing.expect(std.unicode.utf8ValidateSlice(&name));
+}
+
+test "a truncated multi-byte sequence does not abort the scrub" {
+    // Missing continuations tripped utf8Decode's assert (abort in Debug,
+    // UB shipped); every high byte neutralizes instead, in place or at end.
+    for (0x80..0x100) |bi| {
+        var mid = [_]u8{ 'a', @intCast(bi), 'b' };
+        try testing.expectEqual(@as(usize, 3), sanitizeText(&mid));
+        try testing.expectEqualSlices(u8, "a.b", &mid);
+        try testing.expect(std.unicode.utf8ValidateSlice(&mid));
+        var tail = [_]u8{ 'a', @intCast(bi) };
+        try testing.expectEqual(@as(usize, 2), sanitizeText(&tail));
+        try testing.expectEqualSlices(u8, "a.", &tail);
+    }
+    var partial = [_]u8{ 'a', 0xf0, 0x9f };
+    try testing.expectEqualSlices(u8, &.{ 'a', '.', '.' }, partial[0..sanitizeText(&partial)]);
+    // Scrubbed-copy and formatted-record paths reach the same pass.
+    var buf: [64]u8 = undefined;
+    const out = scrubErrorCopy(&buf, "a\xe9b");
+    try testing.expectEqualStrings("a.b", out);
+    try testing.expect(std.unicode.utf8ValidateSlice(out));
+    var rec: [max_log_record_bytes]u8 = undefined;
+    const line = formatRecord(&rec, "loaded '{s}'\n", .{"a\xf0\x9f"});
+    try testing.expect(std.mem.indexOf(u8, line, "loaded 'a") != null);
+    try testing.expect(std.unicode.utf8ValidateSlice(line));
 }
 
 test "openLog refuses a pre-planted symlink" {
@@ -1237,9 +1591,12 @@ test "openLogFile exclusive refuses a link where the log name was absent" {
 test "a contended emit drops instead of blocking the audio thread" {
     mutex.lockUncancelable(io);
     defer mutex.unlock(io);
-    const dropped_before = emit_dropped_reported.load(.acquire);
+    // Reset the once-flag active: only a drop by this contended emit can
+    // set it, so a blocking emit (or one that drops without reporting)
+    // fails here instead of passing on a sibling test's earlier drop.
+    _ = emit_dropped_reported.swap(false, .acq_rel);
     emit("openmiles: must not block\n");
-    try testing.expect(emit_dropped_reported.load(.acquire) or dropped_before);
+    try testing.expect(emit_dropped_reported.load(.acquire));
 }
 
 test "emit stages past a full stage without touching the file" {
@@ -1319,4 +1676,29 @@ test "staged log bytes reach the file on flush and in order" {
     while (i < total) : (i += rec.len) {
         try testing.expectEqualStrings(rec, got[i..][0..rec.len]);
     }
+}
+
+test "openLog tightens a pre-existing world-readable log to owner-only" {
+    if (builtin.os.tag == .windows or builtin.os.tag == .uefi) return error.SkipZigTest;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const t_io = std.Io.Threaded.global_single_threaded.io();
+    const existing = try tmp.dir.createFile(t_io, "old.log", .{ .permissions = .fromMode(0o644) });
+    existing.close(t_io);
+    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir_len = try tmp.dir.realPath(t_io, &dir_buf);
+    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buf, "{s}{c}old.log", .{ dir_buf[0..dir_len], std.fs.path.sep });
+    const f = openLog(path) orelse return error.Unexpected;
+    defer f.close(t_io);
+    const st = try f.stat(t_io);
+    try testing.expectEqual(@as(u32, 0o600), st.permissions.toMode() & 0o777);
+}
+
+test "the debug-stream cap bounds wide units and deinit resets it" {
+    try testing.expect(max_debug_stream_units > 0);
+    try testing.expect(max_debug_stream_units <= max_log_bytes);
+    debug_stream_offset = max_debug_stream_units;
+    deinit();
+    try testing.expectEqual(@as(u64, 0), debug_stream_offset);
 }

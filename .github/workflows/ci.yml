@@ -57,8 +57,8 @@ jobs:
         run: |
           set -euo pipefail
           v=$(sed -n 's/^[[:space:]]*\.minimum_zig_version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' build.zig.zon)
-          [ -n "$v" ] || { echo "no .minimum_zig_version in build.zig.zon" >&2; exit 1; }
-          echo "version=$v" >> "$GITHUB_OUTPUT"
+          [ -n "${v}" ] || { echo "no .minimum_zig_version in build.zig.zon" >&2; exit 1; }
+          echo "version=${v}" >> "${GITHUB_OUTPUT}"
 
       # Direct zig builds bypass Make's SOURCE_DATE_EPOCH export. Pin the
       # HEAD commit time to match local stamps, as release.yml does for tags.
@@ -66,8 +66,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          for _omv in $(compgen -e GIT_ 2>/dev/null); do
+            unset "${_omv}" || exit 1
+          done; unset _omv
           epoch=$(git log -1 --format=%ct)
-          echo "SOURCE_DATE_EPOCH=$epoch" >> "$GITHUB_ENV"
+          echo "SOURCE_DATE_EPOCH=${epoch}" >> "${GITHUB_ENV}"
 
       # Hash-verified download, not a resolver action: the compiler is
       # checked (sha256sum -c) against the Makefile's ZIG_*_SHA256 before
@@ -80,42 +83,50 @@ jobs:
           ZIG_VERSION: ${{ steps.zig.outputs.version }}
           MATRIX_OS: ${{ matrix.os }}
         run: |
+          _t0=${SECONDS}
+          trap 'echo "timing: install-zig $((SECONDS - _t0))s"' EXIT
           set -euo pipefail
-          version="$ZIG_VERSION"
-          [ -n "$version" ] || { echo "no Zig version from build.zig.zon" >&2; exit 1; }
-          if [ "$MATRIX_OS" = "windows-2025" ]; then
+          # Ambient tar steering (TAR_OPTIONS, and GZIP/XZ_DEFAULTS/XZ_OPT in
+          # tar's gzip/xz children) must not reach extraction: GNU tar parses
+          # TAR_OPTIONS before the command line. The Makefile unexports the
+          # same set; unset here so extraction runs the reviewed flags only.
+          unset TAR_OPTIONS GZIP XZ_DEFAULTS XZ_OPT
+          version="${ZIG_VERSION}"
+          [ -n "${version}" ] || { echo "no Zig version from build.zig.zon" >&2; exit 1; }
+          if [ "${MATRIX_OS}" = "windows-2025" ]; then
             sha256=$(sed -n 's/^ZIG_WINDOWS_SHA256 := //p' Makefile)
-            [ -n "$sha256" ] || { echo "no ZIG_WINDOWS_SHA256 in the Makefile" >&2; exit 1; }
+            [ -n "${sha256}" ] || { echo "no ZIG_WINDOWS_SHA256 in the Makefile" >&2; exit 1; }
             url="https://ziglang.org/download/${version}/zig-x86_64-windows-${version}.zip"
-            curl -fsSL --retry 3 --retry-connrefused --retry-all-errors --connect-timeout 30 --max-time 300 \
+            curl -q -fsSL --retry 3 --retry-connrefused --retry-all-errors --connect-timeout 30 --max-time 300 \
               --proto '=https' --proto-redir '=https' \
-              -o "$RUNNER_TEMP/zig.zip" "$url"
-            printf '%s  %s\n' "$sha256" "$RUNNER_TEMP/zig.zip" | sha256sum -c -
-            rm -rf "$RUNNER_TEMP/zig-dist"
-            mkdir -p "$RUNNER_TEMP/zig-dist"
+              -o "${RUNNER_TEMP}/zig.zip" "${url}"
+            printf '%s  %s\n' "${sha256}" "${RUNNER_TEMP}/zig.zip" | sha256sum -c -
+            rm -rf "${RUNNER_TEMP}/zig-dist"
+            mkdir -p "${RUNNER_TEMP}/zig-dist"
             # Stdlib zipfile, not the image's unzip, so only the pinned
             # interpreter touches the verified archive. The Makefile minor is
             # asserted here because Verify pinned Python is Ubuntu-only.
             python_version=$(sed -n 's/^PYTHON_VERSION := //p' Makefile)
-            [ -n "$python_version" ] || { echo "no PYTHON_VERSION in the Makefile" >&2; exit 1; }
+            [ -n "${python_version}" ] || { echo "no PYTHON_VERSION in the Makefile" >&2; exit 1; }
             have=$(python3 --version 2>&1 | sed 's/^Python //' | cut -d. -f1-2)
-            [ "$have" = "$python_version" ] || { echo "python $python_version required, found $have" >&2; exit 1; }
+            [ "${have}" = "${python_version}" ] \
+              || { echo "python ${python_version} required, found ${have}" >&2; exit 1; }
             python3 -c "import zipfile,sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" \
-              "$RUNNER_TEMP/zig.zip" "$RUNNER_TEMP/zig-dist"
-            echo "$RUNNER_TEMP/zig-dist/zig-x86_64-windows-${version}" >> "$GITHUB_PATH"
+              "${RUNNER_TEMP}/zig.zip" "${RUNNER_TEMP}/zig-dist"
+            echo "${RUNNER_TEMP}/zig-dist/zig-x86_64-windows-${version}" >> "${GITHUB_PATH}"
           else
             sha256=$(sed -n 's/^ZIG_LINUX_SHA256 := //p' Makefile)
-            [ -n "$sha256" ] || { echo "no ZIG_LINUX_SHA256 in the Makefile" >&2; exit 1; }
+            [ -n "${sha256}" ] || { echo "no ZIG_LINUX_SHA256 in the Makefile" >&2; exit 1; }
             url="https://ziglang.org/download/${version}/zig-x86_64-linux-${version}.tar.xz"
-            curl -fsSL --retry 3 --retry-connrefused --retry-all-errors --connect-timeout 30 --max-time 300 \
+            curl -q -fsSL --retry 3 --retry-connrefused --retry-all-errors --connect-timeout 30 --max-time 300 \
               --proto '=https' --proto-redir '=https' \
-              -o "$RUNNER_TEMP/zig.tar.xz" "$url"
-            printf '%s  %s\n' "$sha256" "$RUNNER_TEMP/zig.tar.xz" | sha256sum -c -
-            rm -rf "$RUNNER_TEMP/zig-dist"
-            mkdir -p "$RUNNER_TEMP/zig-dist"
-            tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP/zig-dist" \
+              -o "${RUNNER_TEMP}/zig.tar.xz" "${url}"
+            printf '%s  %s\n' "${sha256}" "${RUNNER_TEMP}/zig.tar.xz" | sha256sum -c -
+            rm -rf "${RUNNER_TEMP}/zig-dist"
+            mkdir -p "${RUNNER_TEMP}/zig-dist"
+            tar -xJf "${RUNNER_TEMP}/zig.tar.xz" -C "${RUNNER_TEMP}/zig-dist" \
               --strip-components=1 --no-same-owner --no-same-permissions
-            echo "$RUNNER_TEMP/zig-dist" >> "$GITHUB_PATH"
+            echo "${RUNNER_TEMP}/zig-dist" >> "${GITHUB_PATH}"
           fi
 
       - name: Cache Zig global cache
@@ -158,21 +169,24 @@ jobs:
       - name: Install uv
         if: matrix.os == 'ubuntu-24.04'
         run: |
+          _t0=${SECONDS}
+          trap 'echo "timing: install-uv $((SECONDS - _t0))s"' EXIT
           set -euo pipefail
+          unset TAR_OPTIONS GZIP XZ_DEFAULTS XZ_OPT
           version=$(sed -n 's/^UV_VERSION := //p' Makefile)
-          [ -n "$version" ] || { echo "no UV_VERSION in the Makefile" >&2; exit 1; }
+          [ -n "${version}" ] || { echo "no UV_VERSION in the Makefile" >&2; exit 1; }
           sha256=$(sed -n 's/^UV_SHA256 := //p' Makefile)
-          [ -n "$sha256" ] || { echo "no UV_SHA256 in the Makefile" >&2; exit 1; }
-          mkdir -p "$RUNNER_TEMP/uv-bin" "$HOME/.local/bin"
+          [ -n "${sha256}" ] || { echo "no UV_SHA256 in the Makefile" >&2; exit 1; }
+          mkdir -p "${RUNNER_TEMP}/uv-bin" "${HOME}/.local/bin"
           url="https://github.com/astral-sh/uv/releases/download/${version}/uv-x86_64-unknown-linux-gnu.tar.gz"
-          curl -fsSL --retry 3 --retry-connrefused --retry-all-errors --connect-timeout 30 --max-time 300 \
+          curl -q -fsSL --retry 3 --retry-connrefused --retry-all-errors --connect-timeout 30 --max-time 300 \
             --proto '=https' --proto-redir '=https' \
-            -o "$RUNNER_TEMP/uv.tar.gz" "$url"
-          printf '%s  %s\n' "$sha256" "$RUNNER_TEMP/uv.tar.gz" | sha256sum -c -
-          tar -xzf "$RUNNER_TEMP/uv.tar.gz" -C "$RUNNER_TEMP/uv-bin" \
+            -o "${RUNNER_TEMP}/uv.tar.gz" "${url}"
+          printf '%s  %s\n' "${sha256}" "${RUNNER_TEMP}/uv.tar.gz" | sha256sum -c -
+          tar -xzf "${RUNNER_TEMP}/uv.tar.gz" -C "${RUNNER_TEMP}/uv-bin" \
             --strip-components=1 --no-same-owner --no-same-permissions
-          install -m 0755 "$RUNNER_TEMP/uv-bin/uv" "$HOME/.local/bin/uv"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          install -m 0755 "${RUNNER_TEMP}/uv-bin/uv" "${HOME}/.local/bin/uv"
+          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
 
       - name: Install pinned linters
         if: matrix.os == 'ubuntu-24.04'
@@ -180,56 +194,71 @@ jobs:
         # the Makefile), which pins both versions and every artifact hash,
         # transitives (pyyaml, pathspec) included.
         run: |
+          _t0=${SECONDS}
+          trap 'echo "timing: install-linters $((SECONDS - _t0))s"' EXIT
           set -euo pipefail
           ruff_version=$(sed -n 's/^RUFF_VERSION := //p' Makefile)
           yamllint_version=$(sed -n 's/^YAMLLINT_VERSION := //p' Makefile)
-          [ -n "$ruff_version" ] || { echo "no RUFF_VERSION in the Makefile" >&2; exit 1; }
-          [ -n "$yamllint_version" ] || { echo "no YAMLLINT_VERSION in the Makefile" >&2; exit 1; }
+          [ -n "${ruff_version}" ] || { echo "no RUFF_VERSION in the Makefile" >&2; exit 1; }
+          [ -n "${yamllint_version}" ] || { echo "no YAMLLINT_VERSION in the Makefile" >&2; exit 1; }
           grep -q "^ruff==${ruff_version} " scripts/requirements-tools.txt \
-            || { echo "requirements-tools.txt does not pin ruff $ruff_version" >&2; exit 1; }
+            || { echo "requirements-tools.txt does not pin ruff ${ruff_version}" >&2; exit 1; }
           grep -q "^yamllint==${yamllint_version} " scripts/requirements-tools.txt \
-            || { echo "requirements-tools.txt does not pin yamllint $yamllint_version" >&2; exit 1; }
+            || { echo "requirements-tools.txt does not pin yamllint ${yamllint_version}" >&2; exit 1; }
           tools_sha256=$(sed -n 's/^TOOLS_REQUIREMENTS_SHA256 := //p' Makefile)
-          [ -n "$tools_sha256" ] || { echo "no TOOLS_REQUIREMENTS_SHA256 in the Makefile" >&2; exit 1; }
-          printf '%s  %s\n' "$tools_sha256" scripts/requirements-tools.txt | sha256sum -c -
+          [ -n "${tools_sha256}" ] || { echo "no TOOLS_REQUIREMENTS_SHA256 in the Makefile" >&2; exit 1; }
+          printf '%s  %s\n' "${tools_sha256}" scripts/requirements-tools.txt | sha256sum -c -
           # A venv plus `uv pip --require-hashes`, not `uv tool install`,
           # which verifies no hashes in a --with-requirements file; uv pip
           # refuses a mismatch.
           python_version=$(sed -n 's/^PYTHON_VERSION := //p' Makefile)
-          [ -n "$python_version" ] || { echo "no PYTHON_VERSION in the Makefile" >&2; exit 1; }
+          [ -n "${python_version}" ] || { echo "no PYTHON_VERSION in the Makefile" >&2; exit 1; }
           # Wheel cache under RUNNER_TEMP, restored by the Cache uv step.
           # Only UV_CACHE_DIR is exported: an exported VIRTUAL_ENV would
-          # leak into later steps' python3 choice.
-          export UV_CACHE_DIR="$RUNNER_TEMP/uv-cache"
-          uv venv --no-config "$RUNNER_TEMP/tools-venv" --python "$python_version" --no-python-downloads
-          VIRTUAL_ENV="$RUNNER_TEMP/tools-venv" uv pip install --no-config --require-hashes \
+          # leak into later steps' python3 choice. The UV_INDEX* clears do
+          # the same here as `make setup-tools`: `--default-index` alone does
+          # not close an ambient extra index, so resolution stays on PyPI.
+          export UV_CACHE_DIR="${RUNNER_TEMP}/uv-cache"
+          export UV_INDEX=
+          export UV_INDEX_URL=
+          export UV_EXTRA_INDEX_URL=
+          export UV_FIND_LINKS=
+          export UV_DEFAULT_INDEX=
+          env -u UV_INDEX -u UV_INDEX_URL -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS \
+            -u UV_DEFAULT_INDEX uv venv --python "${python_version}" \
+            --no-config "${RUNNER_TEMP}/tools-venv" --no-python-downloads --clear
+          env -u UV_INDEX -u UV_INDEX_URL -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_DEFAULT_INDEX uv pip install \
+            --no-config --require-hashes --python "${RUNNER_TEMP}/tools-venv/bin/python" \
             --default-index https://pypi.org/simple -r scripts/requirements-tools.txt
-          mkdir -p "$HOME/.local/bin"
-          ln -sf "$RUNNER_TEMP/tools-venv/bin/ruff" "$HOME/.local/bin/ruff"
-          ln -sf "$RUNNER_TEMP/tools-venv/bin/yamllint" "$HOME/.local/bin/yamllint"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          mkdir -p "${HOME}/.local/bin"
+          ln -sf "${RUNNER_TEMP}/tools-venv/bin/ruff" "${HOME}/.local/bin/ruff"
+          ln -sf "${RUNNER_TEMP}/tools-venv/bin/yamllint" "${HOME}/.local/bin/yamllint"
+          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
 
       - name: Install shellcheck
         if: matrix.os == 'ubuntu-24.04'
         # The Makefile pin, not the image's floating binary: check-host-tools
         # refuses any other version.
         run: |
+          _t0=${SECONDS}
+          trap 'echo "timing: install-shellcheck $((SECONDS - _t0))s"' EXIT
           set -euo pipefail
+          unset TAR_OPTIONS GZIP XZ_DEFAULTS XZ_OPT
           version=$(sed -n 's/^SHELLCHECK_VERSION := //p' Makefile)
-          [ -n "$version" ] || { echo "no SHELLCHECK_VERSION in the Makefile" >&2; exit 1; }
+          [ -n "${version}" ] || { echo "no SHELLCHECK_VERSION in the Makefile" >&2; exit 1; }
           sha256=$(sed -n 's/^SHELLCHECK_SHA256 := //p' Makefile)
-          [ -n "$sha256" ] || { echo "no SHELLCHECK_SHA256 in the Makefile" >&2; exit 1; }
-          mkdir -p "$RUNNER_TEMP/shellcheck"
+          [ -n "${sha256}" ] || { echo "no SHELLCHECK_SHA256 in the Makefile" >&2; exit 1; }
+          mkdir -p "${RUNNER_TEMP}/shellcheck"
           base=https://github.com/koalaman/shellcheck/releases/download
-          url="$base/v${version}/shellcheck-v${version}.linux.x86_64.tar.xz"
-          curl -fsSL --retry 3 --retry-connrefused --retry-all-errors --connect-timeout 30 --max-time 300 \
+          url="${base}/v${version}/shellcheck-v${version}.linux.x86_64.tar.xz"
+          curl -q -fsSL --retry 3 --retry-connrefused --retry-all-errors --connect-timeout 30 --max-time 300 \
             --proto '=https' --proto-redir '=https' \
-            -o "$RUNNER_TEMP/shellcheck.tar.xz" "$url"
-          printf '%s  %s\n' "$sha256" "$RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c -
-          tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP/shellcheck" \
+            -o "${RUNNER_TEMP}/shellcheck.tar.xz" "${url}"
+          printf '%s  %s\n' "${sha256}" "${RUNNER_TEMP}/shellcheck.tar.xz" | sha256sum -c -
+          tar -xJf "${RUNNER_TEMP}/shellcheck.tar.xz" -C "${RUNNER_TEMP}/shellcheck" \
             --strip-components=1 --no-same-owner --no-same-permissions
-          install -m 0755 "$RUNNER_TEMP/shellcheck/shellcheck" "$HOME/.local/bin/shellcheck"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          install -m 0755 "${RUNNER_TEMP}/shellcheck/shellcheck" "${HOME}/.local/bin/shellcheck"
+          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
 
       - name: Verify pinned Python
         if: matrix.os == 'ubuntu-24.04'
@@ -238,9 +267,9 @@ jobs:
         run: |
           set -euo pipefail
           version=$(sed -n 's/^PYTHON_VERSION := //p' Makefile)
-          [ -n "$version" ] || { echo "no PYTHON_VERSION in the Makefile" >&2; exit 1; }
+          [ -n "${version}" ] || { echo "no PYTHON_VERSION in the Makefile" >&2; exit 1; }
           have=$(python3 --version 2>&1 | sed 's/^Python //' | cut -d. -f1-2)
-          [ "$have" = "$version" ] || { echo "python $version required, found $have" >&2; exit 1; }
+          [ "${have}" = "${version}" ] || { echo "python ${version} required, found ${have}" >&2; exit 1; }
 
       # Log cache reuse, else a never-hitting cache (key drift, eviction)
       # looks warm. `cache-hit` is true only for the exact key, and neither
@@ -256,28 +285,38 @@ jobs:
           MATRIX_OS: ${{ matrix.os }}
         run: |
           set -euo pipefail
-          if [ "$ZIG_CACHE_HIT" = "true" ]; then
+          if [ "${ZIG_CACHE_HIT}" = "true" ]; then
             echo "cache reuse: Zig global cache exact-key hit"
           else
             echo "cache reuse: Zig global cache miss (exact key); no restore-keys prefix configured, nothing restored"
           fi
-          if [ "$MATRIX_OS" = "ubuntu-24.04" ]; then
-            if [ "$UV_WHEEL_CACHE_HIT" = "true" ]; then
+          if [ "${MATRIX_OS}" = "ubuntu-24.04" ]; then
+            if [ "${UV_WHEEL_CACHE_HIT}" = "true" ]; then
               echo "cache reuse: uv wheel cache exact-key hit"
             else
               echo "cache reuse: uv wheel cache miss (exact key); no restore-keys prefix configured, nothing restored"
             fi
           fi
 
+      # Timing lines: hosted CI already records step durations; these mirror
+      # `make check`'s timing lines in the log itself. An EXIT trap prints
+      # the step time on failure as well as success, so a log excerpt
+      # keeps step times without CI records, and no step is skipped.
       - name: Lint (zig fmt + ruff + shellcheck + yamllint + C header parity, same rules as `make lint`)
         if: matrix.os == 'ubuntu-24.04'
-        run: make lint
+        run: |
+          _t0=${SECONDS}
+          trap 'echo "timing: lint $((SECONDS - _t0))s"' EXIT
+          make lint
 
       - name: Build
         # bash on both legs: windows-2025 defaults to pwsh, and the step
         # must run in the shell the gate shellchecks it as.
         shell: bash
-        run: zig build
+        run: |
+          _t0=${SECONDS}
+          trap 'echo "timing: build $((SECONDS - _t0))s"' EXIT
+          zig build -Doptimize=ReleaseFast
 
       - name: Run Tests
         # bash on both legs: windows-2025 defaults to pwsh, which cannot
@@ -294,6 +333,9 @@ jobs:
         # Windows-only stream test off Windows, the dynlib engine tests),
         # so the log names each gap, not just a count.
         run: |
+          _t0=${SECONDS}
+          trap 'echo "timing: test $((SECONDS - _t0))s"' EXIT
+          set -euo pipefail
           sh scripts/print_test_skips.sh
           zig build test --summary all
 
@@ -305,7 +347,11 @@ jobs:
         # ReleaseSafe covers neither (it keeps the checks, drops only the
         # optimization). FILTER is unset, so the recipe's unfiltered branch
         # prints the skip notes.
-        run: make test-shipped
+        run: |
+          _t0=${SECONDS}
+          trap 'echo "timing: test-shipped $((SECONDS - _t0))s"' EXIT
+          set -euo pipefail
+          make test-shipped
 
       - name: Run Tests (mss-version 4)
         if: matrix.os == 'ubuntu-24.04'
@@ -319,9 +365,11 @@ jobs:
         # Print exactly those, failing if the probe does.
         shell: bash
         run: |
+          _t0=${SECONDS}
+          trap 'echo "timing: test-v4 $((SECONDS - _t0))s"' EXIT
           set -euo pipefail
           notes=$(sh scripts/print_test_skips.sh)
-          printf '%s\n' "$notes" \
+          printf '%s\n' "${notes}" \
             | grep -v "Miles 6" \
             | grep -v "preference defaults" || true
           echo "note: 'AIL_set_sample_info channel_mask round-trips via channel_count'" \
@@ -334,7 +382,10 @@ jobs:
         # imports runs nowhere while the suite stays green. The gate reads
         # the test names embedded in the binaries built above instead of
         # rerunning the suite; its own step so a failure names itself.
-        run: make check-tests-collected
+        run: |
+          _t0=${SECONDS}
+          trap 'echo "timing: check-tests-collected $((SECONDS - _t0))s"' EXIT
+          make check-tests-collected
 
       - name: Assert native install set
         if: matrix.os == 'ubuntu-24.04'
@@ -342,52 +393,46 @@ jobs:
         # include/mss.h, so a new default artifact cannot reach consumers
         # unnoticed. Own step so a failure names itself. Ubuntu only: the
         # set is the native ELF layout, and the Windows leg has no make.
-        run: make check-install-set
+        run: |
+          _t0=${SECONDS}
+          trap 'echo "timing: check-install-set $((SECONDS - _t0))s"' EXIT
+          make check-install-set
 
       - name: Run Tests (C undefined-behaviour sanitizer)
         if: matrix.os == 'ubuntu-24.04'
         # -Dsanitize instruments every C translation unit (a rebuild, minutes
         # slower), so it is a separate Linux-only step, off the plain test
         # path. Any UB report fails the run; nothing is suppressed.
-        run: make sanitize
+        run: |
+          _t0=${SECONDS}
+          trap 'echo "timing: sanitize $((SECONDS - _t0))s"' EXIT
+          make sanitize
 
       - name: Run native plugin harness
         if: matrix.os == 'ubuntu-24.04'
         # native_rib_test reaches the dlopen path the test bundle cannot (it
         # links musl statically, where dlopen is a stub); mirrors its
         # `make check` step. Ubuntu only: the Windows runner has no `make`.
-        run: make harnesses
+        run: |
+          _t0=${SECONDS}
+          trap 'echo "timing: harnesses $((SECONDS - _t0))s"' EXIT
+          make harnesses
 
       - name: Cross-compile Windows DLL
         if: matrix.os == 'ubuntu-24.04'
-        run: zig build -Dtarget=x86-windows -Doptimize=ReleaseFast
+        run: |
+          _t0=${SECONDS}
+          trap 'echo "timing: cross $((SECONDS - _t0))s"' EXIT
+          zig build -Dtarget=x86-windows -Doptimize=ReleaseFast
 
       - name: Cross-compile claimed library targets
         if: matrix.os == 'ubuntu-24.04'
-        shell: bash
+        # `make cross-targets`: the same target list and failure replay
+        # locally, so this step needs no copy of either in the workflow.
         run: |
-          set -euo pipefail
-          # README claims plain `zig build` on these targets (tests are
-          # x86-only; see the aarch64 note there). Cross-compile each so a
-          # vendored-header or atomic break on a non-x86 target fails here,
-          # not on the next person's ARM host.
-          for t in aarch64-linux aarch64-windows riscv64-linux \
-            arm-linux-musleabihf thumb-linux-musleabihf; do
-            # Capture stdout only: zig diagnostics go to stderr, but a
-            # success summary on stdout would spam one line per target.
-            # Replay it on failure, so the log names the compiler error,
-            # not only the target; discarding both streams left the
-            # failing target as the last line with no reason.
-            out=$(mktemp "$RUNNER_TEMP/cross-target.XXXXXX") || exit 1
-            if zig build -Dtarget="$t" -Doptimize=ReleaseFast >"$out" 2>"$out.err"; then
-              rm -f "$out" "$out.err"
-            else
-              cat "$out" "$out.err" >&2
-              rm -f "$out" "$out.err"
-              echo "claimed target $t no longer builds (see README aarch64 note)" >&2
-              exit 1
-            fi
-          done
+          _t0=${SECONDS}
+          trap 'echo "timing: cross-targets $((SECONDS - _t0))s"' EXIT
+          make cross-targets
 
       - name: Verify the DLL rebuilds identically
         if: matrix.os == 'ubuntu-24.04'
@@ -396,21 +441,49 @@ jobs:
         # for byte, so a nondeterminism regression fails on merge, not only
         # at release time. The global cache stays warm (content addressed);
         # the mirror has no local cache.
-        run: make check-repro
+        run: |
+          _t0=${SECONDS}
+          trap 'echo "timing: check-repro $((SECONDS - _t0))s"' EXIT
+          make check-repro
 
       - name: Compile every harness
         if: matrix.os == 'ubuntu-24.04'
         # `make check`'s last step: compile-checks the four C harnesses the
         # `harnesses` step never builds (it runs native_rib_test only), so a
-        # broken one fails here rather than on Windows by hand.
-        run: zig build harnesses
+        # broken one fails here rather than on Windows by hand. ReleaseFast,
+        # the shipped mode the cross-compile step above selects: a Debug
+        # compile here proved nothing about the shipped bits. The Debug
+        # compile of every artifact stays in the step below.
+        run: |
+          _t0=${SECONDS}
+          trap 'echo "timing: zig build harnesses -Doptimize=ReleaseFast $((SECONDS - _t0))s"' EXIT
+          zig build harnesses -Doptimize=ReleaseFast
 
       - name: Compile every artifact (Debug)
         if: matrix.os == 'ubuntu-24.04'
         # Every artifact from the build graph at the edit loop's mode,
         # installing nothing: a Debug-only error reaches here, not the
         # next person's single-test run. Mirrors `make check`'s compile-all.
-        run: make compile-all
+        run: |
+          _t0=${SECONDS}
+          trap 'echo "timing: compile-all $((SECONDS - _t0))s"' EXIT
+          make compile-all
+
+      # Rebuild the native library in the shipped mode immediately before
+      # the artifact check: zig-out/lib otherwise holds whatever the last
+      # installing step left (the plain Debug `zig build` above, or a
+      # cross-target build), so the upload would ship a Debug or
+      # foreign-arch image beside the ReleaseFast DLL. The cross DLL and
+      # import library are rebuilt by their own steps and untouched here
+      # on Linux; on Windows this native build is the same x86-windows
+      # ReleaseFast image those steps produce.
+      - name: Rebuild native library (shipped mode)
+        shell: bash
+        run: |
+          _t0=${SECONDS}
+          trap 'echo "timing: rebuild-native-shipped $((SECONDS - _t0))s"' EXIT
+          set -euo pipefail
+          zig build -Doptimize=ReleaseFast
 
       # if-no-files-found fires only when every path matches nothing, so a
       # leg missing one file would still upload green. Check each file.
@@ -419,9 +492,12 @@ jobs:
         env:
           MATRIX_OS: ${{ matrix.os }}
         run: |
+          _t0=${SECONDS}
+          trap 'echo "timing: verify-artifacts $((SECONDS - _t0))s"' EXIT
           set -euo pipefail
-          if [ "$MATRIX_OS" = "windows-2025" ]; then
+          if [ "${MATRIX_OS}" = "windows-2025" ]; then
             test -s zig-out/bin/mss32.dll || { echo "missing zig-out/bin/mss32.dll" >&2; exit 1; }
+            test -s zig-out/lib/mss32.lib || { echo "missing zig-out/lib/mss32.lib" >&2; exit 1; }
             test -s zig-out/include/mss.h || { echo "missing zig-out/include/mss.h" >&2; exit 1; }
           else
             test -s zig-out/lib/libmss32.so || { echo "missing zig-out/lib/libmss32.so" >&2; exit 1; }
@@ -430,6 +506,40 @@ jobs:
             test -s zig-out/include/mss.h || { echo "missing zig-out/include/mss.h" >&2; exit 1; }
           fi
 
+      - name: Run Tests (shipped baseline ISA)
+        if: matrix.os == 'windows-2025'
+        # The shipped DLL builds at Zig's baseline for x86-windows
+        # (SSE2, no AVX/FMA), while the native test target resolves the
+        # host CPU, so the Windows leg's plain test run compiles the
+        # vendored SSE2 conversions under a wider ISA than ships and
+        # proves nothing about the shipped bits. This runs the vendored
+        # PCM conversion tests at that baseline in ReleaseFast (the
+        # `make test-baseline` filter), the one place the shipped level
+        # is exercised. It needs no make, so it runs where the Ubuntu
+        # shipped-mode step cannot.
+        shell: bash
+        run: |
+          _t0=${SECONDS}
+          trap 'echo "timing: test-baseline $((SECONDS - _t0))s"' EXIT
+          set -euo pipefail
+          echo "note: filter 'vendored PCM conversion' matched no test in test_engine (0 run there)"
+          echo "note: baseline run is test-baseline-main only; summary count is that binary only"
+          zig build test-baseline-main -Doptimize=ReleaseFast -Dtest-filter="vendored PCM conversion" --summary all
+
+      # Log the Windows-only baseline step so a green Ubuntu leg does not
+      # read as having run it (the Windows leg logs its Ubuntu-only skips
+      # below).
+      - name: Report skipped baseline step
+        if: ${{ matrix.os == 'ubuntu-24.04' && !cancelled() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "skipped on ubuntu-24.04: shipped-baseline tests (Run Tests (shipped baseline ISA) is" \
+            "windows-2025 only; it runs on the Windows leg)"
+
+      # Upload last, after the baseline test above: a failing baseline must
+      # not leave an uploaded artifact from a red leg. The Verify step
+      # above already checked every uploaded path.
       - name: Upload Artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
@@ -447,24 +557,6 @@ jobs:
           # immutable, so without this it fails with a 409.
           overwrite: true
 
-      - name: Run Tests (shipped baseline ISA)
-        if: matrix.os == 'windows-2025'
-        # The shipped DLL builds at Zig's baseline for x86-windows
-        # (SSE2, no AVX/FMA), while the native test target resolves the
-        # host CPU, so the Windows leg's plain test run compiles the
-        # vendored SSE2 conversions under a wider ISA than ships and
-        # proves nothing about the shipped bits. This runs the vendored
-        # PCM conversion tests at that baseline in ReleaseFast (the
-        # `make test-baseline` filter), the one place the shipped level
-        # is exercised. It needs no make, so it runs where the Ubuntu
-        # shipped-mode step cannot.
-        shell: bash
-        run: |
-          set -euo pipefail
-          echo "note: filter 'vendored PCM conversion' matched no test in test_engine (0 run there)"
-          echo "note: baseline run is test-baseline-main only; summary count is that binary only"
-          zig build test-baseline-main -Doptimize=ReleaseFast -Dtest-filter="vendored PCM conversion" --summary all
-
       # Log the Ubuntu-only steps (no make/uv/shellcheck on Windows) so a
       # green Windows leg does not read as the full gate.
       - name: Report skipped steps
@@ -472,9 +564,17 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          echo "skipped on windows-2025: lint, shipped-mode tests, mss-version 4 tests,"
-          echo "skipped on windows-2025: collected-test check, install-set check, sanitizer,"
-          echo "skipped on windows-2025: native harness, Windows cross-compile,"
-          echo "skipped on windows-2025: reproducibility check, harness compile, compile every artifact (Debug)"
+          echo "skipped on windows-2025: timing: lint,"
+          echo "skipped on windows-2025: timing: test-shipped, timing: test-v4,"
+          echo "skipped on windows-2025: timing: check-tests-collected,"
+          echo "skipped on windows-2025: timing: check-install-set, timing: sanitize,"
+          echo "skipped on windows-2025: timing: harnesses, timing: cross \$((SECONDS - _t0))s,"
+          echo "skipped on windows-2025: timing: cross-targets, timing: check-repro,"
+          echo "skipped on windows-2025: timing: zig build harnesses,"
+          echo "skipped on windows-2025: timing: compile-all,"
+          echo "skipped on windows-2025: uv wheel cache, Install uv, Install pinned linters,"
+          echo "skipped on windows-2025: Install shellcheck, Verify pinned Python"
           echo "skipped on windows-2025: (Ubuntu leg only; no make/uv/shellcheck here;"
-          echo "skipped on windows-2025: the shipped-baseline step above does run here)"
+          echo "skipped on windows-2025: Build, Run Tests, Rebuild native library (shipped mode),"
+          echo "skipped on windows-2025: Verify expected artifacts exist, the shipped-baseline step"
+          echo "skipped on windows-2025: above do run here)"

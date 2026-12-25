@@ -1,30 +1,11 @@
-//! Small helpers shared by the engine's handle registries and the
-//! open-handle ceilings: atomic slot claim/release and list edits.
+//! List edits shared by the engine's handle registries. The atomic
+//! slot claim/release lives in ceilings.zig, the one definition every
+//! ceiling site shares.
 //!
 //! Leaf module: touches no engine state, so any layer may use it.
 
 const std = @import("std");
 const testing = std.testing;
-
-/// Claim one slot of a live-handle ceiling counter; false when the
-/// counter is already at `ceiling`. Claim before opening (the open
-/// itself is slow and racy), release on every early-out and in
-/// `deinit`. One definition for every ceiling site, so the claim
-/// ordering and memory ordering cannot drift between copies.
-pub fn claimSlot(counter: *std.atomic.Value(usize), ceiling: usize) bool {
-    while (true) {
-        const cur = counter.load(.acquire);
-        if (cur >= ceiling) return false;
-        if (counter.cmpxchgWeak(cur, cur + 1, .acq_rel, .acquire) == null) return true;
-    }
-}
-
-/// Give one claimed slot back. Pairs `claimSlot`; the caller guarantees
-/// a claim is held (its own handle is closing, or an open failed past
-/// the claim).
-pub fn releaseSlot(counter: *std.atomic.Value(usize)) void {
-    _ = counter.fetchSub(1, .acq_rel);
-}
 
 /// Drop the first entry equal to `item`, if any. Callers' registries hold
 /// distinct handles, so the first match is the only one; a miss is the normal
@@ -38,6 +19,16 @@ pub fn removeFirst(list: anytype, item: anytype) void {
     }
 }
 
+/// Index of the first entry equal to `item`, if any. Lets a caller do its
+/// own removal with the index it already found instead of scanning the
+/// list a second time to unlink the same entry.
+pub fn indexOfFirst(list: anytype, item: anytype) ?usize {
+    for (list.items, 0..) |entry, i| {
+        if (entry == item) return i;
+    }
+    return null;
+}
+
 /// Unlink the entry at `index`, passing `fixup` the entry swapRemove moved
 /// into the hole so the caller can re-index it.
 ///
@@ -46,24 +37,10 @@ pub fn removeFirst(list: anytype, item: anytype) void {
 /// handles in a loop. `fixup` runs only when another entry moved (the removed
 /// one was not last), never for an out-of-range index.
 pub fn removeAt(list: anytype, index: usize, fixup: anytype) void {
-    if (index >= list.items.len) return;
+    if (!(index < list.items.len)) return;
     const moved: ?@TypeOf(list.items[0]) = if (index + 1 < list.items.len) list.items[list.items.len - 1] else null;
     _ = list.swapRemove(index);
     if (moved) |m| fixup(m, index);
-}
-
-test "claimSlot stops at the ceiling and releaseSlot gives the slot back" {
-    var live: std.atomic.Value(usize) = .init(0);
-    try testing.expect(claimSlot(&live, 2));
-    try testing.expect(claimSlot(&live, 2));
-    try testing.expect(!claimSlot(&live, 2));
-    try testing.expectEqual(@as(usize, 2), live.load(.acquire));
-    releaseSlot(&live);
-    try testing.expect(claimSlot(&live, 2));
-    try testing.expect(!claimSlot(&live, 2));
-    releaseSlot(&live);
-    releaseSlot(&live);
-    try testing.expectEqual(@as(usize, 0), live.load(.acquire));
 }
 
 test "removeFirst drops only the first match and leaves a miss unchanged" {
@@ -81,6 +58,16 @@ test "removeFirst drops only the first match and leaves a miss unchanged" {
     try testing.expectEqual(@as(usize, 0), list.items.len);
     removeFirst(&list, 10); // empty: no-op, no panic
     try testing.expectEqual(@as(usize, 0), list.items.len);
+}
+
+test "indexOfFirst returns the first match index or null" {
+    var list: std.ArrayListUnmanaged(u32) = .empty;
+    defer list.deinit(testing.allocator);
+    try testing.expectEqual(@as(?usize, null), indexOfFirst(&list, 20));
+    try list.appendSlice(testing.allocator, &.{ 10, 20, 20, 30 });
+    try testing.expectEqual(@as(?usize, 1), indexOfFirst(&list, 20));
+    try testing.expectEqual(@as(?usize, 3), indexOfFirst(&list, 30));
+    try testing.expectEqual(@as(?usize, null), indexOfFirst(&list, 99));
 }
 
 test "removeAt fixup fires only when another entry moved into the hole" {

@@ -27,8 +27,9 @@ Reported per value:
 
 import re
 import sys
+from pathlib import Path
 
-from gate_common import ROOT, gate_parser, main_guard
+from gate_common import ROOT, gate_parser, main_guard, rel_display
 
 PROG = "check_config_docs.py"
 
@@ -59,49 +60,70 @@ STRING_ARRAY_RE = re.compile(
 FACTOR_RE = re.compile(r"^\d+(?:\s*\*\s*\d+)*$")
 
 
-def read(path):
+def read(path: Path) -> str:
+    """Read one tree file as UTF-8 text, naming it when absent.
+
+    Raises:
+        ValueError: `path` is absent.
+
+    """
     if not path.is_file():
-        msg = f"{path.relative_to(ROOT)} is absent"
+        msg = f"{rel_display(path)} is absent"
         raise ValueError(msg)
     return path.read_text(encoding="utf-8")
 
 
-def parse_int_constant(text, name, path):
-    """The value of a Zig integer const, e.g. 1024 or 64 * 1024 * 1024."""
+def parse_int_constant(text: str, name: str, path: Path) -> int:
+    """Return the value of a Zig integer const, e.g. 1024 or 64 * 1024 * 1024.
+
+    Raises:
+        ValueError: no such constant, or it is not a product of literals.
+
+    """
     for match in SIZE_RE.finditer(text):
         if match.group("name") != name:
             continue
         value = match.group("value").strip()
         if not FACTOR_RE.match(value):
-            msg = f"{path.relative_to(ROOT)} {name} is not a product of literals: {value!r}"
+            msg = f"{rel_display(path)} {name} is not a product of literals: {value!r}"
             raise ValueError(msg)
         result = 1
         for factor in value.split("*"):
             result *= int(factor.strip())
         return result
-    msg = f"no {name} constant in {path.relative_to(ROOT)}"
+    msg = f"no {name} constant in {rel_display(path)}"
     raise ValueError(msg)
 
 
-def parse_string_constant(text, name, path):
-    """The value of a Zig string const, e.g. "openmiles.log"."""
+def parse_string_constant(text: str, name: str, path: Path) -> str:
+    """Return the value of a Zig string const, e.g. "openmiles.log".
+
+    Raises:
+        ValueError: no such constant.
+
+    """
     for match in STRING_RE.finditer(text):
         if match.group("name") == name:
             return match.group("value")
-    msg = f"no {name} constant in {path.relative_to(ROOT)}"
+    msg = f"no {name} constant in {rel_display(path)}"
     raise ValueError(msg)
 
 
-def parse_string_array(text, name, path):
-    """The values of a Zig `[_][]const u8{ "a", "b" }` const."""
+def parse_string_array(text: str, name: str, path: Path) -> list[str]:
+    """Return the values of a Zig `[_][]const u8{ "a", "b" }` const.
+
+    Raises:
+        ValueError: no such array.
+
+    """
     for match in STRING_ARRAY_RE.finditer(text):
         if match.group("name") == name:
             return re.findall(r'"([^"]*)"', match.group("body"))
-    msg = f"no {name} array in {path.relative_to(ROOT)}"
+    msg = f"no {name} array in {rel_display(path)}"
     raise ValueError(msg)
 
 
-def document_problems(path, text, required):
+def document_problems(path: Path, text: str, required: list[tuple[str, str]]) -> list[str]:
     """Report every required string a document does not contain.
 
     Required strings are computed from source constants, never typed here,
@@ -112,14 +134,52 @@ def document_problems(path, text, required):
         if needle in text:
             continue
         print(
-            f"{path.relative_to(ROOT)} STALE     {what}: the document does not say {needle!r}",
+            f"{rel_display(path)} STALE     {what}: the document does not say {needle!r}",
             file=sys.stderr,
         )
         bad.append(f"{path.name} {what}")
     return bad
 
 
-def main():
+def env_document_problems(logger: str, rib: str, readme: str) -> list[str]:
+    """Report documented env names the sources no longer read, or vice versa."""
+    problems: list[str] = []
+    for name in ("OPENMILES_DEBUG", "OPENMILES_LOG_PATH"):
+        if f'"{name}"' not in logger:
+            rel = rel_display(LOGGER)
+            print(
+                f"{rel} STALE     the {name} read: no such env name in the logger",
+                file=sys.stderr,
+            )
+            problems.append(f"{LOGGER.name} {name}")
+        problems += document_problems(README, readme, [(f"the {name} variable", name)])
+    if '"TMPDIR"' not in rib:
+        rel = rel_display(RIB)
+        print(
+            f"{rel} STALE     the TMPDIR read: no such env name in rib",
+            file=sys.stderr,
+        )
+        problems.append(f"{RIB.name} TMPDIR")
+    problems += document_problems(README, readme, [("the TMPDIR variable", "TMPDIR")])
+    if "GetTempPathW" not in rib:
+        rel = rel_display(RIB)
+        print(
+            f"{rel} STALE     the Windows temp read: no GetTempPathW in rib",
+            file=sys.stderr,
+        )
+        problems.append(f"{RIB.name} GetTempPathW")
+    for name in ("TMP", "TEMP"):
+        problems += document_problems(README, readme, [(f"the Windows {name} variable", name)])
+    return problems
+
+
+def main() -> int:
+    """Run the gate: exit 0 when every documented value matches, 1 when not.
+
+    Raises:
+        ValueError: a documented constant or file is missing.
+
+    """
     parser = gate_parser(
         PROG,
         "Exit status: 0 every documented value is the one the code reads, "
@@ -170,25 +230,19 @@ def main():
     problems += document_problems(
         README,
         readme,
-        [("the longest OPENMILES_LOG_PATH", f"at most {longest_log_path} bytes")],
-    )
-    problems += document_problems(
-        README,
-        readme,
-        [("the longest TMPDIR", f"at most {longest_tmpdir} bytes")],
-    )
-    # The Windows row quotes the buffer itself, in UTF-16 units: a widened
-    # MAX_PATH buffer with a stale row misleads whoever stages %TEMP%.
-    problems += document_problems(
-        README,
-        readme,
-        [("the Windows temp-path limit", f"at most {temp_units - 1} UTF-16 units")],
+        [
+            ("the longest OPENMILES_LOG_PATH", f"at most {longest_log_path} bytes"),
+            ("the longest TMPDIR", f"at most {longest_tmpdir} bytes"),
+            # The Windows row quotes the buffer itself, in UTF-16 units: a widened
+            # MAX_PATH buffer with a stale row misleads whoever stages %TEMP%.
+            ("the Windows temp-path limit", f"at most {temp_units - 1} UTF-16 units"),
+        ],
     )
     # The stated DEBUG default: "logging on in a Debug build, off otherwise"
     # is true only while the conjunction keeps both halves. The mode half is
     # pinned here; the flag half by the unit test beside build_default_debug.
     if "builtin.mode == .debug" not in logger:
-        rel = LOGGER.relative_to(ROOT)
+        rel = rel_display(LOGGER)
         print(f"{rel} STALE     the OPENMILES_DEBUG default: no Debug-mode gate", file=sys.stderr)
         problems.append(f"{LOGGER.name} build default")
     problems += document_problems(
@@ -217,10 +271,42 @@ def main():
         threat_model,
         [("the log the model names as the one security event leaves", f"`{log_name}`")],
     )
+    # The refusals beside the length cap: a device name refused lexically,
+    # and a pre-planted symlink or non-regular file refused at open, are
+    # configuration behaviour an operator setting /dev/null to discard the
+    # log (or pointing at a linked file) meets first. Pin the code halves
+    # so dropping one refusal without its README words fails here.
+    if "isDeviceLogPath" not in logger:
+        rel = rel_display(LOGGER)
+        print(f"{rel} STALE     the device log-path refusal: no such check", file=sys.stderr)
+        problems.append(f"{LOGGER.name} device refusal")
+    if "isRegularKind" not in logger:
+        rel = rel_display(LOGGER)
+        print(f"{rel} STALE     the non-regular log refusal: no such check", file=sys.stderr)
+        problems.append(f"{LOGGER.name} non-regular refusal")
+    problems += document_problems(
+        README,
+        readme,
+        [
+            ("the device log-path refusal", "a device name (`NUL`, `CON`, `/dev/null`) is refused"),
+            (
+                "the non-regular log refusal",
+                "an existing symlink or non-regular file at the path is refused",
+            ),
+        ],
+    )
 
     # OPENMILES_DEBUG spellings: two lists in the source, one README cell. An
     # undocumented accepted value is unknown to operators; a documented value
     # the parser rejects silently leaves the default in place.
+    # Env names the code reads, pinned both ways: a documented name gone
+    # from the code is a silent no-op for whoever sets it; a read name
+    # missing from the README is an undocumented knob with a silent
+    # default. Logger names OPENMILES_DEBUG/LOG_PATH on both platforms;
+    # rib names TMPDIR on POSIX and resolves TMP/TEMP only through
+    # GetTempPathW, so those never appear as a literal read.
+    problems += env_document_problems(logger, rib, readme)
+
     for value in (*on_values, *off_values):
         spelled = f"`{value}`"
         problems += document_problems(

@@ -1,4 +1,4 @@
-.PHONY: all build compile-all test check clean setup-tools check-setup lint format check-header check-examples check-versions check-release-version check-pins check-python check-yaml check-threat-model update-threat-model check-config check-release-archive check-workflow-shell check-tests-collected check-test-skips check-install-set test-shipped test-baseline test-v4 list-tests check-toolchain check-host-tools check-interpreter check-parity-tools check-vendored check-sbom update-sbom cross parity sanitize harnesses check-repro help
+.PHONY: all build compile-all test test1 check clean setup setup-tools setup-parity check-setup lint format check-header check-examples check-versions check-release-version check-pins check-python check-yaml check-threat-model update-threat-model check-config check-release-archive check-workflow-shell check-build-modes check-tests-collected check-test-skips check-install-set test-shipped test-baseline test-v4 list-tests check-toolchain check-host-tools check-interpreter check-parity-tools check-vendored check-sbom update-sbom cross cross-targets parity sanitize harnesses check-repro help
 
 # The one toolchain this project builds with, read from build.zig.zon's
 # .minimum_zig_version so it is declared once (CI and the release workflow read
@@ -26,6 +26,15 @@ export PYTHONDONTWRITEBYTECODE = 1
 export PYTHONUTF8 = 1
 export LC_ALL := C
 export TZ := UTC
+# Sanitizer verdicts must not depend on the caller's environment: the
+# `sanitize` target exports halt_on_error for both runtimes so a finding
+# always fails the run (Zig's own ubsan_rt already panics unconditionally;
+# the pin covers the clang/ASan surface a bump could switch to recover
+# mode). Exported for every recipe, like LC_ALL/TZ, so direct `zig build
+# test -Dsanitize` under make inherits the same verdict. build.zig pins
+# the same values into its own subprocess environment on that path.
+export UBSAN_OPTIONS = halt_on_error=1:print_stacktrace=1
+export ASAN_OPTIONS = halt_on_error=1:detect_leaks=1
 
 # The pinned linters live in .venv-tools (`make setup-tools`; .venv-tools/
 # Scripts on Windows). When it exists its bin is prepended to PATH for recipe
@@ -85,6 +94,31 @@ endif
 # libc include/lib paths the compiled C sees.
 unexport ZIG_GLOBAL_CACHE_DIR ZIG_LOCAL_CACHE_DIR ZIG_LOCAL_PKG_DIR ZIG_LIB_DIR ZIG_LIBC
 
+# Ambient C-steering variables reach `zig cc`/translate-C (CPATH/
+# C_INCLUDE_PATH add include dirs, LIBRARY_PATH lib dirs, CFLAGS-family
+# flags; verified: CPATH injects a directory ahead of the target headers,
+# so an ambient stdio.h hijacks the compile) and so can change what a
+# build compiles against, while `zig version` still reports the pin.
+# make's own CFLAGS/CPPFLAGS/LDFLAGS defaults are empty, so `unexport`
+# drops only the environment's: a caller who wants local flags sets them
+# on the command line instead. build.zig refuses the same list, so raw
+# `zig build` agrees with make, and gate_common drops the same set for
+# gate subprocesses; unexport them so a make-driven build compiles
+# identically on every host. ZIPOPT/ZIP ride this line too: Info-ZIP
+# reads them on every run (ZIPOPT=-0 changes compression, ZIP names the
+# archive), so a make-driven packaging must not inherit them either.
+unexport CFLAGS CPPFLAGS LDFLAGS CC CXX CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH LIBRARY_PATH NIX_CFLAGS_COMPILE NIX_CFLAGS_LINK NIX_LDFLAGS SOURCE_DATE_EPOCH_LOCAL PKG_CONFIG PKG_CONFIG_PATH PKG_CONFIG_LIBDIR PKG_CONFIG_SYSTEM_LIBRARY_PATH PKG_CONFIG_SYSTEM_INCLUDE_PATH PKG_CONFIG_ALLOW_SYSTEM_CFLAGS PKG_CONFIG_ALLOW_SYSTEM_LIBS PYTHONPATH PYTHONHOME PYTHONSTARTUP PYTHONEXECUTABLE BUILD_PATH_PREFIX_MAP ZERO_AR_DATE TAR_OPTIONS GZIP XZ_DEFAULTS XZ_OPT SHELLCHECK_OPTS ZIPOPT ZIP
+
+# Ambient tar steering reaches every `tar` the build runs (check-repro's
+# `git archive | tar -xf` mirror): GNU tar parses TAR_OPTIONS before the
+# command line (verified: an invalid value fails the extraction, a valid
+# one such as --absolute-names steers it), and its gzip/xz children read
+# GZIP/XZ_DEFAULTS/XZ_OPT the same way (`tar -xzf`/`-xJf` in CI extraction
+# run those children). They sit on the C-steering unexport line above so
+# the five-copy drift check holds this set to the same list; unexport so
+# extraction runs the reviewed flags only, and the workflows unset the
+# same set before their tar extractions.
+
 # Ambient git location overrides would redirect every gate's `git` (the
 # SOURCE_DATE_EPOCH default below, status and history in the release
 # checks) at another repository or a nonexistent one, naming a false repo
@@ -92,8 +126,21 @@ unexport ZIG_GLOBAL_CACHE_DIR ZIG_LOCAL_CACHE_DIR ZIG_LOCAL_PKG_DIR ZIG_LIB_DIR 
 # out of recipe shells (`unexport` removes them from recipe environments;
 # the parse-time `$(shell)` below strips them itself, as `unexport` does
 # not reach `$(shell)` children, and an exported empty value is fatal to
-# git rather than ignored).
-unexport GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_NAMESPACE GIT_CEILING_DIRECTORIES GIT_DISCOVERY_ACROSS_FILESYSTEM
+# git rather than ignored). The GIT_CONFIG_*/GIT_TRACE* families are
+# dropped the same way: GIT_CONFIG_COUNT/KEY_*/VALUE_* and
+# GIT_CONFIG_GLOBAL/SYSTEM inject arbitrary config (`core.fsmonitor`
+# runs on `git status`), and the trace family writes to an attacker path
+# on any verb. `env -u` cannot glob, so the parse-time probe names them.
+unexport GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_NAMESPACE GIT_CEILING_DIRECTORIES GIT_DISCOVERY_ACROSS_FILESYSTEM GIT_CONFIG GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM GIT_CONFIG_LOCAL GIT_CONFIG_NOSYSTEM GIT_TRACE GIT_TRACE2 GIT_TRACE2_EVENT GIT_TRACE2_PERF GIT_TRACE_PERFORMANCE GIT_TRACE_SETUP GIT_TRACE_PACK_ACCESS
+
+# Ambient uv/pip cache, tool and install-target steering (UV_CACHE_DIR,
+# UV_TOOL_DIR, PIP_CACHE_DIR, PIP_TARGET, PIP_USER) points resolution at an
+# ambient directory the way CPATH points a compile at an ambient header, so
+# a make-driven install must not inherit it either; gate_common drops the
+# same set for gate subprocesses, held by gate_index_env_problems. The
+# workflows export UV_CACHE_DIR deliberately for their run-scoped wheel
+# cache and clear or override it before any install they prescribe.
+unexport UV_CACHE_DIR UV_TOOL_DIR PIP_CACHE_DIR PIP_TARGET PIP_USER
 
 # SOURCE_DATE_EPOCH defaults to the HEAD commit time, so archives and any
 # toolchain honoring it (__DATE__/__TIME__ in clang) stamp identically here and
@@ -104,7 +151,7 @@ unexport GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE
 # below would then refuse the very tree the comment promises to build with
 # a misleading set-but-empty error.
 ifeq ($(origin SOURCE_DATE_EPOCH),undefined)
-_HEAD_EPOCH := $(shell env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_NAMESPACE -u GIT_CEILING_DIRECTORIES -u GIT_DISCOVERY_ACROSS_FILESYSTEM git log -1 --format=%ct 2>/dev/null)
+_HEAD_EPOCH := $(shell env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_NAMESPACE -u GIT_CEILING_DIRECTORIES -u GIT_DISCOVERY_ACROSS_FILESYSTEM -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_CONFIG_GLOBAL -u GIT_CONFIG_SYSTEM -u GIT_CONFIG_LOCAL -u GIT_CONFIG_NOSYSTEM -u GIT_TRACE -u GIT_TRACE2 -u GIT_TRACE2_EVENT -u GIT_TRACE2_PERF -u GIT_TRACE_PERFORMANCE -u GIT_TRACE_SETUP -u GIT_TRACE_PACK_ACCESS git log -1 --format=%ct 2>/dev/null)
 ifneq ($(_HEAD_EPOCH),)
 SOURCE_DATE_EPOCH := $(_HEAD_EPOCH)
 endif
@@ -140,6 +187,15 @@ _epoch_digits := $(subst 9,,$(_epoch_digits))
 ifneq ($(_epoch_digits),)
 $(error SOURCE_DATE_EPOCH is not a non-negative integer; set it to seconds since the Unix epoch, e.g. SOURCE_DATE_EPOCH=1750000000, or unset it to use the HEAD commit time)
 endif
+# Past the zip year field (2107-12-31) the packager refuses this value; refuse
+# here too so a build never proceeds under a stamp packaging would reject.
+# expr canonicalizes leading zeros and awk compares as a number, so a
+# huge digit string cannot overflow a shell-arithmetic comparison into
+# acceptance. No 1980 floor: builds stamp no zip entry.
+_epoch_over := $(shell expr '$(SOURCE_DATE_EPOCH)' + 0 2>/dev/null | awk '{ if ($$1+0 > 4354819198) print "over" }')
+ifeq ($(_epoch_over),over)
+$(error SOURCE_DATE_EPOCH is outside 0..4354819198 (1970-01-01..2107-12-31); set it to a non-negative integer epoch within that range, or unset it to use the HEAD commit time)
+endif
 endif
 endif
 ifneq ($(SOURCE_DATE_EPOCH),)
@@ -156,7 +212,7 @@ check-toolchain:
 	@v=`zig version`; [ "$$v" = "$(ZIG_VERSION)" ] || { echo "error: zig $(ZIG_VERSION) required, found $$v" >&2; exit 1; }
 
 build: check-toolchain
-	zig build
+	zig build -Doptimize=ReleaseFast
 
 # Compile every artifact in the unoptimized (Debug) mode the edit loop uses,
 # from the build graph, installing nothing. A Debug-only error or compiler
@@ -168,9 +224,62 @@ compile-all: check-toolchain
 # Every declared test name, one per line, for picking a FILTER substring
 # without grepping src/ by hand. Names print unescaped, as the runner
 # prints them and FILTER matches them: `\\` in source is one backslash
-# here, so a listed name used verbatim as FILTER runs that test.
-list-tests:
-	@grep -rhoE 'test "(([^"\\]|\\.)*)"' src | sed 's/^test "//; s/"$$//; s/\\\(.\)/\1/g' | LC_ALL=C sort -u; test $$? -eq 0 -o $$? -eq 141
+# here, so a listed name used verbatim as FILTER runs that test. No 141
+# allowance: a closed pipe (`| head`) fails the recipe instead of reading
+# as a complete list, as it does on the other data-printing CLIs.
+list-tests: check-interpreter
+	@$(PYTHON) scripts/list_test_names.py
+
+# One test by positional substring, e.g. `make test1 redbook`: the loop
+# `make test FILTER=...` spells with a variable, as a single command a
+# contributor copies from `make list-tests` output. Every word after the
+# goal joins the filter (`make test1 caller PCM` matches the test named
+# "... caller PCM ..."). MODE picks the suite
+# (`make test1 redbook MODE=shipped|baseline|v4|sanitize`; Debug `test`
+# by default). No filter refuses here rather than reaching the suite as
+# an unfiltered run. A filter with shell metacharacters beyond spaces
+# needs the FILTER= spelling.
+TEST1_FILTER := $(strip $(wordlist 2,999,$(MAKECMDGOALS)))
+# `make test1 <filter>`: the filter words are not targets. Stub each word
+# with a rule of its own, and only when test1 is a goal: stubbing every
+# other goal gave each an empty rule, so `.DEFAULT` never fired and
+# `make <unknown>` read as "Nothing to be done" with exit 0 instead of
+# the declared 2. The stubs stay in MAKECMDGOALS (not filtered out) so
+# make runs them after test1; each stub recipe prints nothing, so the
+# run ends on the test summary instead of "Nothing to be done" for the
+# filter word. One rule per word, not one rule naming every word: a word
+# containing `%` would turn a multi-target rule into a pattern rule and
+# swallow the other words' targets. The filter reaches the recipe quoted
+# from the environment, never as recipe text. A word naming a real target
+# (help, clean, test, ...) is refused instead of stubbed: stubbing it
+# overrode that target's recipe, so `make test1 clean` silently replaced
+# clean with a no-op and `make test1 help` ran the filter first and help
+# second; use FILTER= for a filter word that collides with a target name.
+ifneq ($(filter test1,$(MAKECMDGOALS)),)
+_T1_REAL := all build check check-build-modes check-config check-examples check-header check-host-tools check-install-set check-interpreter check-parity-tools check-pins check-python check-release-archive check-release-version check-repro check-sbom check-setup check-tests-collected check-test-skips check-threat-model check-toolchain check-vendored check-versions check-workflow-shell check-yaml clean compile-all cross cross-targets format harnesses help lint list-tests parity sanitize setup setup-parity setup-tools test test1 test-baseline test-shipped test-v4 update-sbom update-threat-model
+ifneq ($(filter $(_T1_REAL),$(wordlist 2,999,$(MAKECMDGOALS))),)
+$(error test1 filter word names a real target (only the first collision is named; use FILTER='<substring>' with make test for such a filter): $(firstword $(filter $(_T1_REAL),$(wordlist 2,999,$(MAKECMDGOALS)))))
+endif
+undefine _T1_REAL 2>/dev/null || true
+define _t1_stub
+.PHONY: $(1)
+$(1):
+	@:
+endef
+$(foreach _t1w,$(wordlist 2,999,$(MAKECMDGOALS)),$(eval $(call _t1_stub,$(_t1w))))
+undefine _t1_stub
+endif
+
+test1: check-toolchain check-interpreter
+	@if [ -z "$(TEST1_FILTER)" ]; then echo "error: usage: make test1 <filter substring> [MODE=shipped|baseline|v4|sanitize] (pick one from 'make list-tests'; use FILTER='<substring>' with make test for a filter containing shell metacharacters)" >&2; exit 1; fi
+	@case " $(or $(MODE),test) " in \
+	  *" test "*) $(MAKE) --no-print-directory test FILTER="$(TEST1_FILTER)" ;; \
+	  *" shipped "*) $(MAKE) --no-print-directory test-shipped FILTER="$(TEST1_FILTER)" ;; \
+	  *" baseline "*) $(MAKE) --no-print-directory test-baseline FILTER="$(TEST1_FILTER)" ;; \
+	  *" v4 "*) $(MAKE) --no-print-directory test-v4 FILTER="$(TEST1_FILTER)" ;; \
+	  *" sanitize "*) $(MAKE) --no-print-directory sanitize FILTER="$(TEST1_FILTER)" ;; \
+	  *) echo "error: MODE=$(MODE) not understood; use shipped, baseline, v4, or sanitize (Debug test by default)" >&2; exit 1 ;; \
+	esac
 
 # make test FILTER=<substring> runs only tests whose name contains it
 # (seconds instead of minutes).
@@ -202,12 +311,17 @@ list-tests:
 # the symlink tests; dynlib engine tests skip only off their own host OS/CPU.
 # Filtered runs print matching skip notes
 # and the summary, so a test that skips in its body cannot appear to have
-# run when a cached summary omits counts.
+# run when a cached summary omits counts. A filter matching no skip note
+# prints the 0-named line, and filter_roots.py --notes prints the zero-run
+# note for each binary it matches nothing in, so neither skip is silent.
 test: check-toolchain check-interpreter
 	@if [ -n "$$FILTER" ]; then \
 	  notes=$$(sh scripts/print_test_skips.sh) || { printf '%s\n' "$$notes"; exit 1; }; \
-	  printf '%s\n' "$$notes" | grep -F -- "$$FILTER" || true; \
-	  steps=$$( $(PYTHON) scripts/filter_roots.py "$$FILTER" --targets ) || exit 1; \
+	  roots=$$( $(PYTHON) scripts/filter_roots.py "$$FILTER" --targets --notes ) || exit 1; \
+	  printf '%s\n' "$$roots" | grep '^note:' || true; \
+	  matched=$$(printf '%s\n' "$$notes" | grep -F -- "$$FILTER" || true); \
+	  if [ -n "$$matched" ]; then printf '%s\n' "$$matched"; else echo "note: filter '$$FILTER' matched no conditional-skip note (0 skipped tests named for this filter in this configuration)"; fi; \
+	  steps=$$(printf '%s\n' "$$roots" | grep -v '^note:' || true); \
 	  if [ -z "$$steps" ]; then zig build test -Dtest-filter="$$FILTER" --summary all; exit $$?; fi; \
 	  for s in $$steps; do zig build "$$s" -Dtest-filter="$$FILTER" --summary all || exit 1; done; \
 	else \
@@ -225,8 +339,11 @@ test: check-toolchain check-interpreter
 test-shipped: check-toolchain check-interpreter
 	@if [ -n "$$FILTER" ]; then \
 	  notes=$$(sh scripts/print_test_skips.sh) || { printf '%s\n' "$$notes"; exit 1; }; \
-	  printf '%s\n' "$$notes" | grep -F -- "$$FILTER" || true; \
-	  steps=$$( $(PYTHON) scripts/filter_roots.py "$$FILTER" --targets ) || exit 1; \
+	  roots=$$( $(PYTHON) scripts/filter_roots.py "$$FILTER" --targets --notes ) || exit 1; \
+	  printf '%s\n' "$$roots" | grep '^note:' || true; \
+	  matched=$$(printf '%s\n' "$$notes" | grep -F -- "$$FILTER" || true); \
+	  if [ -n "$$matched" ]; then printf '%s\n' "$$matched"; else echo "note: filter '$$FILTER' matched no conditional-skip note (0 skipped tests named for this filter in this configuration)"; fi; \
+	  steps=$$(printf '%s\n' "$$roots" | grep -v '^note:' || true); \
 	  if [ -z "$$steps" ]; then zig build test -Doptimize=ReleaseFast -Dtest-filter="$$FILTER" --summary all; exit $$?; fi; \
 	  for s in $$steps; do zig build "$$s" -Doptimize=ReleaseFast -Dtest-filter="$$FILTER" --summary all || exit 1; done; \
 	else \
@@ -248,8 +365,11 @@ test-shipped: check-toolchain check-interpreter
 test-baseline: check-toolchain check-interpreter
 	@if [ -n "$$FILTER" ]; then \
 	  notes=$$(sh scripts/print_test_skips.sh) || { printf '%s\n' "$$notes"; exit 1; }; \
-	  printf '%s\n' "$$notes" | grep -F -- "$$FILTER" || true; \
-	  steps=$$( $(PYTHON) scripts/filter_roots.py "$$FILTER" --targets --step test-baseline ) || exit 1; \
+	  roots=$$( $(PYTHON) scripts/filter_roots.py "$$FILTER" --targets --step test-baseline --notes ) || exit 1; \
+	  printf '%s\n' "$$roots" | grep '^note:' || true; \
+	  matched=$$(printf '%s\n' "$$notes" | grep -F -- "$$FILTER" || true); \
+	  if [ -n "$$matched" ]; then printf '%s\n' "$$matched"; else echo "note: filter '$$FILTER' matched no conditional-skip note (0 skipped tests named for this filter in this configuration)"; fi; \
+	  steps=$$(printf '%s\n' "$$roots" | grep -v '^note:' || true); \
 	  if [ -z "$$steps" ]; then zig build test-baseline -Doptimize=ReleaseFast -Dtest-filter="$$FILTER" --summary all; exit $$?; fi; \
 	  for s in $$steps; do zig build "$$s" -Doptimize=ReleaseFast -Dtest-filter="$$FILTER" --summary all || exit 1; done; \
 	else \
@@ -265,8 +385,11 @@ test-baseline: check-toolchain check-interpreter
 sanitize: check-toolchain check-interpreter
 	@if [ -n "$$FILTER" ]; then \
 	  notes=$$(sh scripts/print_test_skips.sh) || { printf '%s\n' "$$notes"; exit 1; }; \
-	  printf '%s\n' "$$notes" | grep -F -- "$$FILTER" || true; \
-	  steps=$$( $(PYTHON) scripts/filter_roots.py "$$FILTER" --targets ) || exit 1; \
+	  roots=$$( $(PYTHON) scripts/filter_roots.py "$$FILTER" --targets --notes ) || exit 1; \
+	  printf '%s\n' "$$roots" | grep '^note:' || true; \
+	  matched=$$(printf '%s\n' "$$notes" | grep -F -- "$$FILTER" || true); \
+	  if [ -n "$$matched" ]; then printf '%s\n' "$$matched"; else echo "note: filter '$$FILTER' matched no conditional-skip note (0 skipped tests named for this filter in this configuration)"; fi; \
+	  steps=$$(printf '%s\n' "$$roots" | grep -v '^note:' || true); \
 	  if [ -z "$$steps" ]; then zig build test -Dsanitize -Dtest-filter="$$FILTER" --summary all; exit $$?; fi; \
 	  for s in $$steps; do zig build "$$s" -Dsanitize -Dtest-filter="$$FILTER" --summary all || exit 1; done; \
 	else \
@@ -286,9 +409,13 @@ sanitize: check-toolchain check-interpreter
 test-v4: check-toolchain check-interpreter
 	@if [ -n "$$FILTER" ]; then \
 	  notes=$$(sh scripts/print_test_skips.sh) || { printf '%s\n' "$$notes"; exit 1; }; \
-	  printf '%s\n' "$$notes" | grep -F -- "$$FILTER" | grep -v "Miles 6" | grep -v "preference defaults" || true; \
-	  case "AIL_set_sample_info channel_mask round-trips via channel_count" in *"$$FILTER"*) echo "note: 'AIL_set_sample_info channel_mask round-trips via channel_count' skipped: mss_version < 80 in this build (v8+ field only)";; esac; \
-	  steps=$$( $(PYTHON) scripts/filter_roots.py "$$FILTER" --targets ) || exit 1; \
+	  roots=$$( $(PYTHON) scripts/filter_roots.py "$$FILTER" --targets --notes ) || exit 1; \
+	  printf '%s\n' "$$roots" | grep '^note:' || true; \
+	  matched=$$(printf '%s\n' "$$notes" | grep -F -- "$$FILTER" | grep -v "Miles 6" | grep -v "preference defaults" || true); \
+	  cm_note="note: 'AIL_set_sample_info channel_mask round-trips via channel_count' skipped: mss_version < 80 in this build (v8+ field only)"; \
+	  case "AIL_set_sample_info channel_mask round-trips via channel_count" in *"$$FILTER"*) if [ -n "$$matched" ]; then matched=$$(printf '%s\n%s\n' "$$matched" "$$cm_note"); else matched="$$cm_note"; fi;; esac; \
+	  if [ -n "$$matched" ]; then printf '%s\n' "$$matched"; else echo "note: filter '$$FILTER' matched no conditional-skip note (0 skipped tests named for this filter in this configuration)"; fi; \
+	  steps=$$(printf '%s\n' "$$roots" | grep -v '^note:' || true); \
 	  if [ -z "$$steps" ]; then zig build test -Dmss-version=4 -Dtest-filter="$$FILTER" --summary all; exit $$?; fi; \
 	  for s in $$steps; do zig build "$$s" -Dmss-version=4 -Dtest-filter="$$FILTER" --summary all || exit 1; done; \
 	else \
@@ -298,11 +425,14 @@ test-v4: check-toolchain check-interpreter
 	  zig build test -Dmss-version=4 --summary all; \
 	fi
 
-# Everything .github/workflows/ci.yml runs, in the same order, so a failure
-# here matches CI's. `test-v4` and `test-baseline` join it: ci.yml runs the
-# mss-version 4 suite, and the baseline conversion run is the shipped-ISA
-# proof the native suite cannot give, so a local `make check` that skipped
-# either would pass a change CI (or the shipped DLL) rejects. `zig build
+# Every check .github/workflows/ci.yml runs on Ubuntu, plus `test-baseline`
+# (CI runs it on Windows only), so a failure here matches CI's. Two steps run
+# earlier than in CI: `compile-all` fails fast locally instead of after the
+# suites, and `test-baseline` joins here for the same reason; the rest keep
+# CI's order. The final rebuild and artifact check mirror CI's last steps:
+# `cross` and `cross-targets` leave a foreign-arch or Windows image in
+# zig-out, so the native library is rebuilt in shipped mode and every
+# uploaded path is asserted non-empty before this gate passes. `zig build
 # harnesses` compiles the four C harnesses the `harnesses` target never
 # builds (it installs and runs native_rib_test only); they are off the
 # default target, so nothing else compiles them and a broken one would
@@ -314,7 +444,13 @@ test-v4: check-toolchain check-interpreter
 # order; zig's job pool still parallelizes each step's compiles. Each step
 # prints its elapsed seconds, since a local run otherwise records no step
 # times. A failed step fails the recipe at once, after its timing line.
+#
+# check-repro's clean-tree refusal needs git status before any minute-long
+# step runs, so the recipe names it first instead of discovering it after
+# the suites. It is a preflight only: a dirty tree refuses here, but the
+# check-repro step below still re-checks (a step could dirty the tree).
 check:
+	@if command -v git >/dev/null 2>&1 && git rev-parse --verify HEAD >/dev/null 2>&1 && [ -n "$$(git status --porcelain)" ]; then echo "error: check-repro compares against 'git archive HEAD', so it needs a clean tree with no untracked files; commit, stash, or gitignore the working changes first (gitignored paths such as test_media/ and build outputs do not count)" >&2; exit 1; fi
 	@start=$$(date +%s); $(MAKE) --no-print-directory lint; rc=$$?; echo "timing: lint $$(( $$(date +%s) - start ))s"; exit $$rc
 	@start=$$(date +%s); $(MAKE) --no-print-directory build; rc=$$?; echo "timing: build $$(( $$(date +%s) - start ))s"; exit $$rc
 	@start=$$(date +%s); $(MAKE) --no-print-directory compile-all; rc=$$?; echo "timing: compile-all $$(( $$(date +%s) - start ))s"; exit $$rc
@@ -327,14 +463,45 @@ check:
 	@start=$$(date +%s); $(MAKE) --no-print-directory sanitize; rc=$$?; echo "timing: sanitize $$(( $$(date +%s) - start ))s"; exit $$rc
 	@start=$$(date +%s); $(MAKE) --no-print-directory harnesses; rc=$$?; echo "timing: harnesses $$(( $$(date +%s) - start ))s"; exit $$rc
 	@start=$$(date +%s); $(MAKE) --no-print-directory cross; rc=$$?; echo "timing: cross $$(( $$(date +%s) - start ))s"; exit $$rc
+	@start=$$(date +%s); $(MAKE) --no-print-directory cross-targets; rc=$$?; echo "timing: cross-targets $$(( $$(date +%s) - start ))s"; exit $$rc
 	@start=$$(date +%s); $(MAKE) --no-print-directory check-repro; rc=$$?; echo "timing: check-repro $$(( $$(date +%s) - start ))s"; exit $$rc
-	@start=$$(date +%s); zig build harnesses; rc=$$?; echo "timing: zig build harnesses $$(( $$(date +%s) - start ))s"; exit $$rc
+	@start=$$(date +%s); zig build harnesses -Doptimize=ReleaseFast; rc=$$?; echo "timing: zig build harnesses -Doptimize=ReleaseFast $$(( $$(date +%s) - start ))s"; exit $$rc
+	@start=$$(date +%s); zig build -Doptimize=ReleaseFast; rc=$$?; echo "timing: rebuild-native-shipped $$(( $$(date +%s) - start ))s"; exit $$rc
+	@start=$$(date +%s); case "`uname -s`" in Linux*) test -s zig-out/lib/libmss32.so && test -s zig-out/bin/mss32.dll && test -s zig-out/lib/mss32.lib && test -s zig-out/include/mss.h || { echo "error: shipped artifacts missing or empty in zig-out (lib/libmss32.so, bin/mss32.dll, lib/mss32.lib, include/mss.h)" >&2; exit 1; } ;; MINGW*|MSYS*|CYGWIN*|Windows*) test -s zig-out/bin/mss32.dll && test -s zig-out/lib/mss32.lib && test -s zig-out/include/mss.h || { echo "error: shipped artifacts missing or empty in zig-out (bin/mss32.dll, lib/mss32.lib, include/mss.h)" >&2; exit 1; } ;; *) echo "note: shipped-artifact check skipped on '`uname -s`' host (asserted on Linux and Windows in CI)" ;; esac; rc=$$?; echo "timing: verify-artifacts $$(( $$(date +%s) - start ))s"; exit $$rc
 
 # The shipped artifact: a native-only pass can still fail to link as a 32-bit
 # stdcall DLL. Toolchain-gated like `build`, so a stray zig cannot produce the
 # shipped DLL unverified against the references.
 cross: check-toolchain
 	zig build -Dtarget=x86-windows -Doptimize=ReleaseFast
+
+# The other targets README claims build, compiled as libraries only (tests
+# are x86-only; see the aarch64 note there). CI runs this same target so a
+# vendored-header or atomic break on a non-x86 target fails by the same
+# command locally, not only after a push. stdout is replayed only on
+# failure, so a pass stays quiet and a failure names the compiler error,
+# not only the target. Each target installs into a throwaway prefix under
+# zig-out (trap-cleaned, as check-install-set does), never the default
+# zig-out/lib: successive targets share one library name there, so the
+# last target (thumb-linux) would otherwise leave a foreign-arch
+# libmss32.so at the native path and CI's artifact upload would ship it
+# whenever a later step did not reinstall the native library. The trailing
+# 32-bit x86 targets are the README-claimed full-suite pair (x86-linux)
+# and the shipped DLL arch (x86-windows): both broke on 64-bit-only
+# atomics/casts when only the non-x86 list was gated.
+CROSS_TARGETS := aarch64-linux aarch64-windows riscv64-linux arm-linux-musleabihf thumb-linux-musleabihf x86-linux x86-windows
+cross-targets: check-toolchain
+	@mkdir -p zig-out && prefix=$$(mktemp -d zig-out/cross-targets.XXXXXX) || exit 1; trap 'rm -rf "$$prefix" "$$outdir"' EXIT; \
+	outdir=$$(mktemp -d zig-out/cross-targets-out.XXXXXX) || exit 1; \
+	for t in $(CROSS_TARGETS); do \
+	  out="$$outdir/log"; \
+	  if zig build --prefix "$$prefix" -Dtarget="$$t" -Doptimize=ReleaseFast >"$$out" 2>"$$out.err"; then \
+	    rm -f "$$out" "$$out.err"; \
+	  else \
+	    cat "$$out" "$$out.err" >&2; rm -f "$$out" "$$out.err"; \
+	    echo "claimed target $$t no longer builds (see README aarch64 note)" >&2; exit 1; \
+	  fi; \
+	done; echo "cross-targets: $(CROSS_TARGETS) build"
 
 # Local double-build proof, as in release.yml: rebuild the shipped DLL from a
 # pristine copy (git archive HEAD, so zig-out/ and .zig-cache/ cannot leak in)
@@ -361,7 +528,7 @@ cross: check-toolchain
 # the mirror tree, so a path leak at link time still shows.
 check-repro: check-toolchain
 	@command -v git >/dev/null 2>&1 || { echo "error: git not found on PATH (needed to stage a pristine copy for check-repro)" >&2; exit 1; }
-	@if [ -n "$$(git status --porcelain --untracked-files=no)" ]; then echo "error: check-repro compares against 'git archive HEAD', so it needs a clean tree; commit or stash the working changes first" >&2; exit 1; fi
+	@if [ -n "$$(git status --porcelain)" ]; then echo "error: check-repro compares against 'git archive HEAD', so it needs a clean tree with no untracked files; commit, stash, or gitignore the working changes first (gitignored paths such as test_media/ and build outputs do not count)" >&2; exit 1; fi
 	@command -v tar >/dev/null 2>&1 || { echo "error: tar not found on PATH (needed to stage a pristine copy for check-repro)" >&2; exit 1; }
 	@command -v cmp >/dev/null 2>&1 || { echo "error: cmp not found on PATH (needed to compare the two builds for check-repro)" >&2; exit 1; }
 	@git rev-parse --verify HEAD >/dev/null 2>&1 || { echo "error: no git history here (needed to stage a pristine copy for check-repro); run it from a git clone, not an archive export" >&2; exit 1; }
@@ -387,19 +554,23 @@ check-repro: check-toolchain
 	  echo "check-repro: no native libmss32.so on this host; native comparison skipped"; \
 	fi
 
-# The one harness in tests/ the host can run. native_rib_test links the
-# native C runtime, so it reaches the dlopen path `zig build test` cannot (the
-# test bundle links musl statically, where dlopen is a stub). The other four
-# harnesses load the built mss32.dll and run only on Windows.
+# The one harness in tests/ the host can run. native_rib_test reaches the
+# dlopen path `zig build test` cannot: the test binaries are static-pie, so
+# they cannot dlopen a plugin. The other four harnesses load the built
+# mss32.dll and run only on Windows.
 #
 # It runs from zig-out/bin because it loads its plugin from ./plugins beside
-# the executable. `zig build install-harness` installs only native_rib_test +
+# the executable. `zig build install-harness` installs native_rib_test +
 # mock.asi (and test_media/ when present); plain `zig build` does not install
 # harnesses, so depending on `build` would run a leftover or fail on a clean
 # tree. The install also restores the native mock.asi: `cross` puts a PE
 # image at that path, which a later run would fail to dlopen.
+# ReleaseFast, the shipped mode (as `cross` and `test-shipped` select above):
+# this is the dlopen path `zig build test` cannot reach, so it must run the
+# shipped bits, not a Debug compile of the same code. The Debug compile of
+# every artifact stays covered by `compile-all`.
 harnesses: check-toolchain
-	zig build install-harness
+	zig build install-harness -Doptimize=ReleaseFast
 	cd zig-out/bin && ./native_rib_test$(EXE_SUFFIX)
 
 # The test binaries collect tests by import (`_ = @import(...)` in
@@ -418,34 +589,46 @@ check-tests-collected: check-interpreter
 # whole set with the native deliverables (the platform library, plus the
 # Windows import library, plus include/mss.h); a name-pattern check would
 # let other additions through. The deliverables are the platform library
-# (libmss32.so under lib/ on Linux, libmss32.dylib on macOS; mss32.dll
+# (libmss32.so under lib/ on Linux; mss32.dll
 # under bin/ plus its mss32.lib import library under lib/ on Windows)
-# plus include/mss.h,
-# taken from the install the build produced rather than assumed, so the
-# check runs on every claimed host instead of only the ELF one. The
+# plus include/mss.h, named here rather than globbed from the install:
+# a glob would accept a second library under a new name as a deliverable.
+# The
 # prefix is relative to the tree: an MSYS2/Cygwin `mktemp` prefix
 # (/tmp/...) names nothing a native Windows zig.exe can open, and
 # `find` under such a shell prints MSYS paths a native prefix would
-# not strip. `zig-out` must exist for the relative template, so the
+# not strip, so the recipe normalizes separators (`tr '\\' '/'`) before
+# stripping. `zig-out` must exist for the relative template, so the
 # recipe creates it. The shipped ReleaseFast ELF is asserted too
-# (GNU_RELRO, BIND_NOW, RW GNU_STACK): build.zig states those flags, but
+# (GNU_RELRO, BIND_NOW, RW GNU_STACK, no TEXTREL): build.zig states those flags, but
 # a named opt-out or a Zig bump that dropped them would ship silently
 # where `make check-install-set` is the only ELF gate (release.yml
-# asserts the PE bits, not these). readelf is probed at the Makefile's
-# OBJDUMP_VERSION pin, like objdump: its output wording is the
-# assertion, so a binutils bump must re-pin it.
+# asserts the PE bits, not these). The installed test mock plugin
+# (bin/plugins/mock.asi, from `zig build install-harness`) is asserted
+# the same way when present: build.zig states the same flags on it, but
+# nothing read the image back, so a bump dropping its RELRO shipped a
+# partial-RELRO test plugin beside a hardened library unnoticed.
+# readelf is probed at the Makefile's OBJDUMP_VERSION pin, like objdump:
+# its output wording is the assertion, so a binutils bump must re-pin it.
 check-install-set: check-toolchain
 	@mkdir -p zig-out && prefix=$$(mktemp -d zig-out/install-set.XXXXXX) || exit 1; trap 'rm -rf "$$prefix"' EXIT; \
-	if ! out=$$(zig build --prefix "$$prefix" 2>&1); then printf '%s\n' "$$out" >&2; echo "error: native install build failed" >&2; exit 1; fi; \
-	installed=$$(find "$$prefix" -type f | sed "s|^$$prefix/||" | LC_ALL=C sort); \
-	lib=$$(find "$$prefix" -type f \( -name '*.so' -o -name '*.dll' -o -name '*.dylib' \) | sed "s|^$$prefix/||"); \
-	[ -n "$$lib" ] || { echo "error: native install carries no shared library" >&2; exit 1; }; \
-	import_lib=$$(find "$$prefix/lib" -type f -name '*.lib' 2>/dev/null | sed "s|^$$prefix/||"); \
+	if ! out=$$(zig build --prefix "$$prefix" -Doptimize=ReleaseFast 2>&1); then printf '%s\n' "$$out" >&2; echo "error: native install build failed" >&2; exit 1; fi; \
+	installed=$$(cd "$$prefix" && find . -type f | tr '\\' '/' | sed 's|^\./||' | LC_ALL=C sort); \
+	case "`uname -s`" in \
+	  Linux*) lib="lib/libmss32.so" ;; \
+	  Darwin*) echo "note: native macOS builds are refused by build.zig (untested, need the macOS SDK); native install-set skipped" >&2; exit 0 ;; \
+	  MINGW*|MSYS*|CYGWIN*|Windows*) lib="bin/mss32.dll" ;; \
+	  *) echo "note: unknown host '`uname -s`'; native install-set skipped (asserted on Linux and Windows hosts)" >&2; exit 0 ;; \
+	esac; \
+	[ -f "$$prefix/$$lib" ] || { echo "error: native install carries no $$lib" >&2; printf '  installed: %s\n' "$$(printf '%s' "$$installed" | tr '\n' ' ')" >&2; exit 1; }; \
+	import_lib=$$(cd "$$prefix" && find ./lib -type f -name '*.lib' 2>/dev/null | tr '\\' '/' | sed 's|^\./||' | LC_ALL=C sort); \
 	want=$$(printf 'include/mss.h\n%s\n' "$$lib"); \
 	if [ -n "$$import_lib" ]; then want=$$(printf '%s%s\n' "$$want" "$$import_lib"); fi; \
+	want=$$(printf '%s\n' "$$want" | LC_ALL=C sort); \
 	if [ "$$installed" != "$$want" ]; then echo "error: native install set mismatch (expected: include/mss.h, $$lib$$(printf '%s' "$$import_lib" | sed 's/^/, /'))" >&2; printf '  installed: %s\n' "$$(printf '%s' "$$installed" | tr '\n' ' ')" >&2; exit 1; fi; \
 	echo "native install set exact: include/mss.h, $$lib$$(printf '%s' "$$import_lib" | sed 's/^/, /')"; \
 	if ! out=$$(zig build --prefix "$$prefix" -Doptimize=ReleaseFast 2>&1); then printf '%s\n' "$$out" >&2; echo "error: ReleaseFast install build failed" >&2; exit 1; fi; \
+	if ! out=$$(zig build install-harness --prefix "$$prefix" -Doptimize=ReleaseFast 2>&1); then printf '%s\n' "$$out" >&2; echo "error: install-harness build failed" >&2; exit 1; fi; \
 	case "$$lib" in \
 	  *.so) \
 	    elf="$$prefix/$$lib"; \
@@ -460,7 +643,24 @@ check-install-set: check-toolchain
 	      *RWE*) echo "error: $$lib GNU_STACK is executable (RWE)" >&2; exit 1 ;; \
 	    esac; \
 	    readelf -dW "$$elf" | grep -q 'BIND_NOW' || { echo "error: $$lib lacks BIND_NOW (full RELRO lost)" >&2; exit 1; }; \
-	    echo "ELF hardening exact: GNU_RELRO, BIND_NOW, non-executable GNU_STACK on $$lib" ;; \
+	    if readelf -dW "$$elf" | grep -q 'TEXTREL'; then echo "error: $$lib has TEXTREL dynamic relocations (text segment must stay read-only)" >&2; exit 1; fi; \
+	    echo "ELF hardening exact: GNU_RELRO, BIND_NOW, non-executable GNU_STACK, no TEXTREL on $$lib"; \
+	    mock="$$prefix/bin/plugins/mock.asi"; \
+	    if [ -f "$$mock" ]; then \
+	      mprog=`readelf -lW "$$mock"`; \
+	      printf '%s\n' "$$mprog" | grep -q 'GNU_RELRO' || { echo "error: bin/plugins/mock.asi has no GNU_RELRO segment (full RELRO lost)" >&2; exit 1; }; \
+	      mstack=`printf '%s\n' "$$mprog" | grep 'GNU_STACK'`; \
+	      [ -n "$$mstack" ] || { echo "error: bin/plugins/mock.asi has no GNU_STACK segment" >&2; exit 1; }; \
+	      case "$$mstack" in \
+	        *RWE*) echo "error: bin/plugins/mock.asi GNU_STACK is executable (RWE)" >&2; exit 1 ;; \
+	      esac; \
+	      readelf -dW "$$mock" | grep -q 'BIND_NOW' || { echo "error: bin/plugins/mock.asi lacks BIND_NOW (full RELRO lost)" >&2; exit 1; }; \
+	      if readelf -dW "$$mock" | grep -q 'TEXTREL'; then echo "error: bin/plugins/mock.asi has TEXTREL dynamic relocations (text segment must stay read-only)" >&2; exit 1; fi; \
+	      echo "ELF hardening exact: GNU_RELRO, BIND_NOW, non-executable GNU_STACK, no TEXTREL on bin/plugins/mock.asi"; \
+	    else \
+	      echo "error: install-harness installed no bin/plugins/mock.asi; its ELF hardening is asserted here, not skipped" >&2; exit 1; \
+	    fi ;; \
+	  *) echo "note: $$lib is not an ELF shared object; ELF hardening (GNU_RELRO, BIND_NOW, GNU_STACK, TEXTREL) skipped here (asserted only on a .so install, e.g. the Ubuntu CI leg)" ;; \
 	esac
 
 # With neither python3 nor python, $(PYTHON) is empty and a gate recipe would
@@ -519,7 +719,7 @@ update-sbom: check-interpreter
 # ruff checks the gate scripts too (ruff.toml pins the rule set): a gate that
 # crashes or stops reporting fails silently. Pinned like zig, so a newer local
 # ruff cannot turn the tree red against a green CI.
-RUFF_VERSION := 0.17.6
+RUFF_VERSION := 0.17.8
 
 # Same for yamllint over .github: workflow mistakes stay invisible until CI or
 # a release runs, and dependabot.yml decides CI's tool versions, so it is
@@ -530,7 +730,7 @@ YAMLLINT_VERSION := 1.38.0
 # that resolves or builds a wheel differently yields a different tree than the
 # one reviewed. ci.yml and release.yml both install it and read the version
 # from here.
-UV_VERSION := 0.12.19
+UV_VERSION := 0.14.0
 
 # shellcheck, the lint analyzer that used to drift with the runner image.
 # Pinned like ruff/yamllint; check-host-tools refuses any other version, and
@@ -540,7 +740,12 @@ SHELLCHECK_VERSION := 0.9.0
 # The optional shellcheck checks `make lint` enables, declared once: the lint
 # recipe and scripts/check_workflow_shell.py (which reads this line) must hold
 # scripts/*.sh and the workflow run blocks to the same set.
-SHELLCHECK_ENABLE := avoid-nullary-conditions,check-unassigned-uppercase,deprecate-which,quote-safe-variables,add-default-case,check-set-e-suppressed,check-extra-masked-returns
+# require-variable-braces is the last style check off `shellcheck --enable=all`
+# that the tree can pass; require-double-brackets stays off because the bash
+# scripts' pre-guard sections must parse under POSIX sh (`sh script --help`
+# answers before bash is required), where `[[ ]]` is a syntax error. Braces
+# are POSIX, so that guard keeps working with the braces on.
+SHELLCHECK_ENABLE := avoid-nullary-conditions,check-unassigned-uppercase,deprecate-which,quote-safe-variables,add-default-case,check-set-e-suppressed,check-extra-masked-returns,require-variable-braces
 
 # The gate interpreter's minor version: a host resolving a different minor
 # runs a gate nobody else ran. Minor, not patch: a patch bump does not change
@@ -563,6 +768,18 @@ OBJDUMP_VERSION := 2.42
 # is the long-stable 2008 build every supported host ships, so the pin refuses
 # a surprise rather than chasing a newer release.
 ZIP_VERSION := 3.0
+
+# tar extracts every hash-verified toolchain tarball and check-repro's
+# pristine mirror. A floor, like git's below: the gates use only plain
+# extraction flags either tar accepts, so BSD tar (which carries no
+# comparable version) is accepted beside it; the floor names the oldest
+# GNU tar verified. gen_sbom.py inventories it as a system tool.
+TAR_MIN_VERSION := 1.35
+
+# Coreutils supplies dd/od (the packager's PE field reads) and sha256sum
+# (every digest check). Same shape as tar's floor: the gates avoid
+# GNU-only dd/od flags, so BSD dd/od are accepted beside it.
+COREUTILS_MIN_VERSION := 9.4
 
 # git reads this clone's history for the release-version gate
 # (scripts/check_release_version.py: git describe/log/rev-parse/merge-base).
@@ -599,11 +816,11 @@ GH_VERSION := 2.45.0
 SHELLCHECK_SHA256 := 700324c6dd0ebea0117591c6cc9d7350d9c7c5c287acbad7630fa17b1d4d9e2f
 
 # SHA-256 of the UV_VERSION tarball (uv-x86_64-unknown-linux-gnu.tar.gz from
-# astral-sh/uv v0.12.19, as listed in astral-sh/versions). Both workflows
+# astral-sh/uv v0.14.0, as listed in astral-sh/versions). Both workflows
 # check it (sha256sum -c) before extraction, like shellcheck: a version pin
 # alone does not say which bytes ran, and uv installs every other hash-pinned
 # tool. Bump with UV_VERSION, from the new release's asset.
-UV_SHA256 := 23bf5552d220e0842b65c862097b2ebaeba0064b74eda5e565e77fd25969d8c8
+UV_SHA256 := 5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9
 
 # SHA-256 of the Zig archives for build.zig.zon's .minimum_zig_version
 # (zig-x86_64-linux-<ver>.tar.xz and zig-x86_64-windows-<ver>.zip), as listed
@@ -628,14 +845,14 @@ GH_SHA256 := 79e89a14af6fc69163aee00e764e86d5809d0c6c77e6f229aebe7a4ed115ee67
 # file, and both workflows check the file before installing, so a pin edited
 # without its digests (or the reverse) fails before any tool runs. Bump with
 # RUFF_VERSION/YAMLLINT_VERSION, from the regenerated file.
-TOOLS_REQUIREMENTS_SHA256 := 4ef0a1d2895bad0ba6723cb67346557e04c57a27a970b0a8ea7004450bb889a8
+TOOLS_REQUIREMENTS_SHA256 := 9e8b34a83002a0c945f6224c7360484051625ab4b33d759cd3a759875f3ae86b
 
 # SHA-256 of scripts/requirements.txt, which pins pefile with every artifact
 # hash. The pins gate holds it to the file, and check-parity-tools checks the
 # file before the parity sweep, so a pin edited without its digests (or the
 # reverse) fails before pefile is imported. Bump with the pefile pin, from the
 # regenerated file.
-REQUIREMENTS_SHA256 := aec39642f13bfd73341f326cfed82160020e6dbbeaf8f1a731a5998c182d9ab2
+REQUIREMENTS_SHA256 := d1996ef2a3dae61cdf094ae480092f7e41dd1c29a113957d0d33a0e0229b5c93
 
 # The Zig pin lives in build.zig.zon; ruff, yamllint, uv, shellcheck, objdump,
 # zip, gh and the git floor here. ci.yml and release.yml read them, and
@@ -681,6 +898,15 @@ check-workflow-shell: check-interpreter
 check-test-skips: check-interpreter
 	$(PYTHON) scripts/check_test_skips.py
 
+# A timing, run or shipped-compile command that names no mode defaults to
+# Debug (`zig build`'s default), so it reads as shipped evidence while
+# running unoptimized code. Assert every such command in the Makefile,
+# workflows and scripts selects ReleaseFast or is a named unoptimized use
+# (the Debug edit loop, compile-all, sanitize, baseline). See
+# scripts/check_build_modes.py.
+check-build-modes: check-interpreter
+	$(PYTHON) scripts/check_build_modes.py
+
 check-python:
 	@command -v ruff >/dev/null 2>&1 || { echo "error: ruff $(RUFF_VERSION) not found on PATH; run 'make setup-tools' (needs uv $(UV_VERSION)) or put .venv-tools/bin (.venv-tools/Scripts on Windows) on PATH" >&2; exit 1; }
 	@v=`ruff --version | cut -d' ' -f2`; [ "$$v" = "$(RUFF_VERSION)" ] || { echo "error: ruff $(RUFF_VERSION) required, found $$v; run 'make setup-tools' (needs uv $(UV_VERSION)) or put .venv-tools/bin (.venv-tools/Scripts on Windows) on PATH" >&2; exit 1; }
@@ -697,11 +923,13 @@ check-yaml:
 # Fresh-clone preflight: names every missing or unpinned contributor tool in
 # one run instead of failing at the first one `make lint` reaches. Reports
 # only. `make setup-tools` then fixes the two Python linters; zig, uv,
-# shellcheck, Python, objdump, zip, git and gh stay host-installed
+# shellcheck, Python, objdump, readelf, zip, git and gh stay host-installed
 # (CONTRIBUTING.md Setup; git is held to the GIT_MIN_VERSION floor, not an
 # exact pin, because the release-version gate only reads history through it
-# and fails closed on unreadable history; objdump, zip and gh gate only the
-# release paths, so they are reported here but do not fail the preflight).
+# and fails closed on unreadable history; objdump, readelf, zip, gh, tar
+# and coreutils gate only the release/install-set/extraction paths, so they are reported here but do not
+# fail the preflight; tar and coreutils floors bind GNU builds only, BSD
+# tar/dd/od accepted beside them).
 # It also names a shallow clone and a tree with no git history: both make
 # `make lint` fail closed in check_release_version.py, and naming them here
 # beats the gate's MISSING line. Exit 1 if any mirrored tool is missing,
@@ -729,8 +957,15 @@ check-setup:
 	elif ! awk -v have="`gh --version | sed -n 's/^gh version //p' | cut -d' ' -f1`" -v want="$(GH_MIN_VERSION)" 'BEGIN{split(have,h,"."); split(want,w,"."); for(i=1;i<=3;i++){hi=h[i]+0; wi=w[i]+0; if(hi<wi) exit 1; if(hi>wi) exit 0} exit 0}'; then echo "note: gh `gh --version | sed -n 's/^gh version //p' | cut -d' ' -f1` found, gh $(GH_MIN_VERSION) or newer required by release.yml (see GH_MIN_VERSION; CONTRIBUTING.md Setup)" >&2; fi; \
 	if ! command -v objdump >/dev/null 2>&1; then echo "note: objdump $(OBJDUMP_VERSION) not found on PATH; only the release smoke test needs it (see OBJDUMP_VERSION; CONTRIBUTING.md Setup)" >&2; \
 	elif [ "`objdump --version | head -1 | grep -oE '[0-9]+\.[0-9]+' | head -1`" != "$(OBJDUMP_VERSION)" ]; then echo "note: objdump `objdump --version | head -1 | grep -oE '[0-9]+\.[0-9]+' | head -1` found, objdump $(OBJDUMP_VERSION) required by the release smoke test (see OBJDUMP_VERSION)" >&2; fi; \
+	if ! command -v readelf >/dev/null 2>&1; then echo "note: readelf $(OBJDUMP_VERSION) not found on PATH; only check-install-set needs it (see OBJDUMP_VERSION; CONTRIBUTING.md Setup)" >&2; \
+	elif [ "`readelf --version | head -1 | grep -oE '[0-9]+\.[0-9]+' | head -1`" != "$(OBJDUMP_VERSION)" ]; then echo "note: readelf `readelf --version | head -1 | grep -oE '[0-9]+\.[0-9]+' | head -1` found, readelf $(OBJDUMP_VERSION) required by check-install-set (see OBJDUMP_VERSION)" >&2; fi; \
 	if ! command -v zip >/dev/null 2>&1; then echo "note: zip $(ZIP_VERSION) not found on PATH; only scripts/package_release.sh needs it (see ZIP_VERSION; CONTRIBUTING.md Setup)" >&2; \
 	elif [ "`zip -v 2>/dev/null | sed -n 's/^This is Zip \([^ ]*\).*/\1/p' | head -1`" != "$(ZIP_VERSION)" ]; then echo "note: zip `zip -v 2>/dev/null | sed -n 's/^This is Zip \([^ ]*\).*/\1/p' | head -1` found, zip $(ZIP_VERSION) required by scripts/package_release.sh (see ZIP_VERSION)" >&2; fi; \
+	if ! command -v tar >/dev/null 2>&1; then echo "note: tar not found on PATH; only check-repro and the workflows' tarball extraction need it (see TAR_MIN_VERSION; CONTRIBUTING.md Setup)" >&2; \
+	else have=`tar --version 2>/dev/null | sed -n 's/^tar (GNU tar) //p' | cut -d' ' -f1`; if [ -n "$$have" ]; then if ! awk -v have="$$have" -v want="$(TAR_MIN_VERSION)" 'BEGIN{split(have,h,"."); split(want,w,"."); for(i=1;i<=2;i++){hi=h[i]+0; wi=w[i]+0; if(hi<wi) exit 1; if(hi>wi) exit 0} exit 0}'; then echo "note: tar $$have found, tar $(TAR_MIN_VERSION) or newer required (GNU tar; see TAR_MIN_VERSION)" >&2; fi; fi; fi; \
+	if ! command -v sha256sum >/dev/null 2>&1 && ! command -v shasum >/dev/null 2>&1; then echo "note: neither sha256sum nor shasum found on PATH; the digest checks need one (see CONTRIBUTING.md Setup)" >&2; \
+	elif command -v sha256sum >/dev/null 2>&1; then have=`sha256sum --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+' | head -1`; if [ -n "$$have" ]; then if ! awk -v have="$$have" -v want="$(COREUTILS_MIN_VERSION)" 'BEGIN{split(have,h,"."); split(want,w,"."); for(i=1;i<=2;i++){hi=h[i]+0; wi=w[i]+0; if(hi<wi) exit 1; if(hi>wi) exit 0} exit 0}'; then echo "note: coreutils $$have found, coreutils $(COREUTILS_MIN_VERSION) or newer required (see COREUTILS_MIN_VERSION)" >&2; fi; fi; \
+	elif command -v od >/dev/null 2>&1; then have=`od --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+' | head -1`; if [ -n "$$have" ]; then if ! awk -v have="$$have" -v want="$(COREUTILS_MIN_VERSION)" 'BEGIN{split(have,h,"."); split(want,w,"."); for(i=1;i<=2;i++){hi=h[i]+0; wi=w[i]+0; if(hi<wi) exit 1; if(hi>wi) exit 0} exit 0}'; then echo "note: coreutils $$have found, coreutils $(COREUTILS_MIN_VERSION) or newer required (see COREUTILS_MIN_VERSION)" >&2; fi; fi; fi; \
 	if [ $$fail -eq 0 ]; then echo "setup ok: zig $(ZIG_VERSION), uv $(UV_VERSION), python $(PYTHON_VERSION), ruff $(RUFF_VERSION), yamllint $(YAMLLINT_VERSION), shellcheck $(SHELLCHECK_VERSION), git $(GIT_MIN_VERSION)+"; elif ! command -v uv >/dev/null 2>&1; then echo "install uv $(UV_VERSION) first (CONTRIBUTING.md Setup), then run 'make setup-tools', then re-run 'make check-setup'" >&2; exit 1; else echo "run 'make setup-tools' for the Python linters, then re-run 'make check-setup'; zig/uv/shellcheck/Python/git installs are in CONTRIBUTING.md Setup" >&2; exit 1; fi
 
 check-host-tools:
@@ -743,6 +978,11 @@ check-host-tools:
 	@[ -n "$(PYTHON)" ] || { echo "error: neither python3 nor python found on PATH; the scripts/*.py gates need one" >&2; exit 1; }
 	@command -v git >/dev/null 2>&1 || { echo "error: git not found on PATH; 'make lint' reads this clone's history through it (scripts/check_release_version.py fails closed without it)" >&2; exit 1; }
 	@v=`git --version | sed -n 's/^git version //p' | cut -d' ' -f1`; awk -v have="$$v" -v want="$(GIT_MIN_VERSION)" 'BEGIN{split(have,h,"."); split(want,w,"."); for(i=1;i<=3;i++){hi=h[i]+0; wi=w[i]+0; if(hi<wi) exit 1; if(hi>wi) exit 0} exit 0}' || { echo "error: git $(GIT_MIN_VERSION) or newer required, found $$v; 'make lint' reads this clone's history through it (see GIT_MIN_VERSION)" >&2; exit 1; }
+	@command -v tar >/dev/null 2>&1 || { echo "error: tar not found on PATH; needed to extract the hash-verified tool tarballs (see TAR_MIN_VERSION)" >&2; exit 1; }
+	@v=`tar --version 2>/dev/null | sed -n 's/^tar (GNU tar) //p' | cut -d' ' -f1`; if [ -n "$$v" ]; then awk -v have="$$v" -v want="$(TAR_MIN_VERSION)" 'BEGIN{split(have,h,"."); split(want,w,"."); for(i=1;i<=2;i++){hi=h[i]+0; wi=w[i]+0; if(hi<wi) exit 1; if(hi>wi) exit 0} exit 0}' || { echo "error: tar $$v found, tar $(TAR_MIN_VERSION) or newer required (GNU tar; see TAR_MIN_VERSION)" >&2; exit 1; }; fi
+	@if command -v sha256sum >/dev/null 2>&1; then v=`sha256sum --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+' | head -1`; if [ -n "$$v" ]; then awk -v have="$$v" -v want="$(COREUTILS_MIN_VERSION)" 'BEGIN{split(have,h,"."); split(want,w,"."); for(i=1;i<=2;i++){hi=h[i]+0; wi=w[i]+0; if(hi<wi) exit 1; if(hi>wi) exit 0} exit 0}' || { echo "error: coreutils $$v found, coreutils $(COREUTILS_MIN_VERSION) or newer required (see COREUTILS_MIN_VERSION)" >&2; exit 1; }; fi; \
+	elif command -v shasum >/dev/null 2>&1; then :; \
+	else echo "error: neither sha256sum nor shasum found on PATH; the digest checks need one" >&2; exit 1; fi
 
 # Only the parity sweep needs a third-party package (pefile); `make lint` does
 # not, so CI and contributors without the reference DLLs install nothing.
@@ -750,12 +990,12 @@ check-host-tools:
 check-parity-tools:
 	@[ -n "$(PYTHON)" ] || { echo "error: neither python3 nor python found on PATH; the scripts/*.py gates need one" >&2; exit 1; }
 	@if command -v sha256sum >/dev/null 2>&1; then printf '%s  %s\n' "$(REQUIREMENTS_SHA256)" scripts/requirements.txt | sha256sum -c - >/dev/null; elif command -v shasum >/dev/null 2>&1; then printf '%s  %s\n' "$(REQUIREMENTS_SHA256)" scripts/requirements.txt | shasum -a 256 -c - >/dev/null; else echo "error: neither sha256sum nor shasum found on PATH (needed to verify scripts/requirements.txt)" >&2; exit 1; fi || { echo "error: scripts/requirements.txt digest does not match REQUIREMENTS_SHA256; bump it with the pefile pin" >&2; exit 1; }
-	@$(PYTHON) scripts/check_exports.py --check-deps >/dev/null 2>&1 || { echo "error: pefile not found; 'uv venv --no-config --python $(PYTHON_VERSION) --no-python-downloads --clear', then activate '.venv' (.venv/Scripts/activate.bat on Windows, '.venv/bin/activate' elsewhere), 'uv pip install --no-config --require-hashes --default-index https://pypi.org/simple -r scripts/requirements.txt'" >&2; exit 1; }
+	@$(PYTHON) scripts/check_exports.py --check-deps >/dev/null 2>&1 || { echo "error: pefile not found; run 'make setup-parity' (needs uv $(UV_VERSION)), then activate '.venv' (.venv/Scripts/activate.bat on Windows, '.venv/bin/activate' elsewhere), then re-run 'make parity'" >&2; exit 1; }
 
 # Verify the Zig pin before trusting `zig fmt`.
 lint: check-toolchain check-host-tools check-interpreter
 	zig fmt --check .
-	shellcheck --enable=$(SHELLCHECK_ENABLE) scripts/*.sh
+	shellcheck --norc --enable=$(SHELLCHECK_ENABLE) scripts/*.sh
 	$(PYTHON) scripts/check_header.py
 	$(PYTHON) scripts/check_examples.py
 	$(PYTHON) scripts/check_versions.py
@@ -767,6 +1007,7 @@ lint: check-toolchain check-host-tools check-interpreter
 	$(PYTHON) scripts/check_release_archive.py
 	$(PYTHON) scripts/check_workflow_shell.py
 	$(PYTHON) scripts/check_test_skips.py
+	$(PYTHON) scripts/check_build_modes.py
 	@$(MAKE) --no-print-directory check-python
 	@$(MAKE) --no-print-directory check-yaml
 	@$(MAKE) --no-print-directory check-pins
@@ -786,9 +1027,38 @@ setup-tools: check-interpreter
 	@command -v uv >/dev/null 2>&1 || { echo "error: uv $(UV_VERSION) not found on PATH; see CONTRIBUTING.md Setup" >&2; exit 1; }
 	@v=`uv --version | cut -d' ' -f2`; [ "$$v" = "$(UV_VERSION)" ] || { echo "error: uv $(UV_VERSION) required, found $$v; the .venv-tools tree is pinned to it (see UV_VERSION); see CONTRIBUTING.md Setup" >&2; exit 1; }
 	@if command -v sha256sum >/dev/null 2>&1; then printf '%s  %s\n' "$(TOOLS_REQUIREMENTS_SHA256)" scripts/requirements-tools.txt | sha256sum -c - >/dev/null; elif command -v shasum >/dev/null 2>&1; then printf '%s  %s\n' "$(TOOLS_REQUIREMENTS_SHA256)" scripts/requirements-tools.txt | shasum -a 256 -c - >/dev/null; else echo "error: neither sha256sum nor shasum found on PATH (needed to verify scripts/requirements-tools.txt)" >&2; exit 1; fi || { echo "error: scripts/requirements-tools.txt digest does not match TOOLS_REQUIREMENTS_SHA256; bump it with the tool pins" >&2; exit 1; }
-	UV_INDEX= UV_INDEX_URL= UV_EXTRA_INDEX_URL= UV_FIND_LINKS= uv venv --no-config .venv-tools --python $(PYTHON_VERSION) --no-python-downloads --clear
-	UV_INDEX= UV_INDEX_URL= UV_EXTRA_INDEX_URL= UV_FIND_LINKS= VIRTUAL_ENV=.venv-tools uv pip install --no-config --require-hashes --default-index https://pypi.org/simple -r scripts/requirements-tools.txt
+	UV_INDEX= UV_INDEX_URL= UV_EXTRA_INDEX_URL= UV_FIND_LINKS= UV_DEFAULT_INDEX= uv venv --no-config .venv-tools --python $(PYTHON_VERSION) --no-python-downloads --clear
+	UV_INDEX= UV_INDEX_URL= UV_EXTRA_INDEX_URL= UV_FIND_LINKS= UV_DEFAULT_INDEX= VIRTUAL_ENV=.venv-tools uv pip install --no-config --require-hashes --default-index https://pypi.org/simple -r scripts/requirements-tools.txt
 	@echo "tools ready in .venv-tools (ruff, yamllint; .venv-tools/bin, or .venv-tools/Scripts on Windows); make lint finds them automatically"
+
+# Fresh-clone entry point: name every missing host tool (check-setup),
+# install the two Python linters (setup-tools, needs uv), then name any
+# remaining host tool. The first check-setup is informational only (`|| true`):
+# as a prerequisite it failed on every fresh clone (ruff/yamllint missing
+# until setup-tools creates them), aborting before the install that fixes it.
+# The strict check-setup runs again after the install. Adding setup above the
+# check-setup/setup-tools line numbers below would stale the threat-model
+# anchors into this file, so it sits after them; `make help` lists it in the
+# setup group regardless.
+setup:
+	@$(MAKE) --no-print-directory check-setup || true
+	@if ! command -v uv >/dev/null 2>&1 || [ "`uv --version | cut -d' ' -f2`" != "$(UV_VERSION)" ]; then echo "error: uv $(UV_VERSION) is required before 'make setup-tools' can run; install it first (CONTRIBUTING.md Setup), then re-run 'make setup'" >&2; exit 1; fi; $(MAKE) --no-print-directory setup-tools
+	@$(MAKE) --no-print-directory check-setup
+
+# Create .venv (make parity's pefile) at the pinned Python minor and
+# reinstall hash-pinned requirements.txt, as setup-tools does for
+# .venv-tools. Requires UV_VERSION; check-interpreter first, so a missing
+# Python 3.12 is named here instead of by uv. Activate .venv afterward
+# (POSIX: .venv/bin/activate, Windows: .venv/Scripts/activate), or put its
+# bin on PATH, so check-parity-tools imports pefile. Sits after the
+# threat-model anchors for the same reason setup does.
+setup-parity: check-interpreter
+	@command -v uv >/dev/null 2>&1 || { echo "error: uv $(UV_VERSION) not found on PATH; see CONTRIBUTING.md Setup" >&2; exit 1; }
+	@v=`uv --version | cut -d' ' -f2`; [ "$$v" = "$(UV_VERSION)" ] || { echo "error: uv $(UV_VERSION) required, found $$v; the .venv tree is pinned to it (see UV_VERSION); see CONTRIBUTING.md Setup" >&2; exit 1; }
+	@if command -v sha256sum >/dev/null 2>&1; then printf '%s  %s\n' "$(REQUIREMENTS_SHA256)" scripts/requirements.txt | sha256sum -c - >/dev/null; elif command -v shasum >/dev/null 2>&1; then printf '%s  %s\n' "$(REQUIREMENTS_SHA256)" scripts/requirements.txt | shasum -a 256 -c - >/dev/null; else echo "error: neither sha256sum nor shasum found on PATH (needed to verify scripts/requirements.txt)" >&2; exit 1; fi || { echo "error: scripts/requirements.txt digest does not match REQUIREMENTS_SHA256; bump it with the pefile pin" >&2; exit 1; }
+	UV_INDEX= UV_INDEX_URL= UV_EXTRA_INDEX_URL= UV_FIND_LINKS= UV_DEFAULT_INDEX= uv venv --no-config .venv --python $(PYTHON_VERSION) --no-python-downloads --clear
+	UV_INDEX= UV_INDEX_URL= UV_EXTRA_INDEX_URL= UV_FIND_LINKS= UV_DEFAULT_INDEX= VIRTUAL_ENV=.venv uv pip install --no-config --require-hashes --default-index https://pypi.org/simple -r scripts/requirements.txt
+	@echo "parity venv ready in .venv (pefile); activate it, then 'make parity'"
 
 # No `git clean`: it would also delete uncommitted work. The global zig
 # cache goes too: its path beside ~/.cache/zig is the one `make clean`
@@ -802,12 +1072,15 @@ parity: check-parity-tools
 	./scripts/check_all_versions.sh
 
 # An unknown target prints the `make help` list instead of make's bare "No
-# rule to make target"; exit 2 is make's own code for that.
+# rule to make target"; exit 2 is make's own code for that. A failed stderr
+# write exits 1 (the `help` recipe's map), never the declared 2: the nested
+# `help` under `|| true` swallowed both a closed stderr (141) and a full
+# one (1), so either read as a clean bad invocation.
 .DEFAULT:
-	@printf 'error: no target %s\n' "'$@'" >&2
-	@echo "run 'make help' for the list." >&2
-	@$(MAKE) --no-print-directory help >&2 || true
+	@printf 'error: no target %s\n' "'$(subst ','\'',$(subst \,\\\\,$@))'" >&2 || exit 1
+	@echo "run 'make help' for the list." >&2 || exit 1
+	@$(MAKE) --no-print-directory help >&2 || exit 1
 	@exit 2
 
 help:
-	@printf '%s\n' 'Usage: make <target> [VAR=value ...]' '' 'Targets:' '  all        build the library (the default target, same as build)' '  build      build and install the library only (zig build); harnesses compile via '\''zig build harnesses'\''' '  compile-all  compile every artifact in Debug, installing nothing' '  test       run the test suite (zig build test); FILTER=<substr> runs a subset' '  sanitize   run the test suite with the C undefined-behaviour sanitizer (-Dsanitize)' '  test-shipped  run the test suite in the shipped mode (-Doptimize=ReleaseFast)' '  list-tests  print every declared test name, one per line (pick a FILTER substring from it)' '  test-baseline  run the conversion tests at the shipped baseline ISA level' '  test-v4    run the test suite at the pre-5.0 surface (-Dmss-version=4)' '  harnesses  run the native plugin harness in tests/, the one that reaches the dlopen path' '  check      run every CI check in order: lint, build, compile-all, test, test-shipped, test-v4, test-baseline, check-tests-collected, check-install-set, sanitize, harnesses, cross, check-repro, zig build harnesses' '  lint       pinned zig fmt, ruff, shellcheck, yamllint, header/vendored/archive parity, workflow shell, pin agreement' '  format     apply zig fmt and ruff format' '  cross      cross-compile the shipped x86-windows DLL' '  check-repro  rebuild the shipped DLL (and the native library) from a pristine copy under a different path/TZ/locale and cmp byte for byte' '  parity     diff every -Dmss-version export table against its reference DLL (needs scripts/requirements.txt)' '  setup-tools  create .venv-tools with the pinned ruff/yamllint (needs uv)' '  check-setup  name every missing or unpinned contributor tool in one run (reports only)' '  clean      remove zig-out, .zig-cache, .zig-global-cache, .venv, .venv-tools, release staging, Python and ruff caches and local release archives' '  help       show this message' '' 'Individual checks:' '  check-setup         name every missing or unpinned tool (zig, uv, Python, ruff, yamllint, shellcheck, git) in one run' '  check-toolchain     assert zig on PATH is the pinned build.zig.zon version' '  check-host-tools    assert pinned shellcheck, ruff, yamllint, a Python 3 interpreter, and git at GIT_MIN_VERSION or newer are installed' '  check-header        assert src/mss.h matches the export table and struct layouts per -Dmss-version' '  check-examples      compile every C snippet in README.md and docs/ against src/mss.h' '  check-versions      assert every -Dmss-version is parity-swept or declared unswept' '  check-release-version  assert .version, the changelog section and footer links, and SBOM.cdx.json agree' '  check-vendored      assert deps/ matches the digests in deps/SHA256SUMS, that each vendored entry names its upstream commit and states the version its own header carries, and that README.md'\''s dependency table agrees with deps/README.md' '  check-sbom          assert SBOM.cdx.json matches the vendored deps and the declared pip pins' '  update-sbom         regenerate SBOM.cdx.json (the write side of check-sbom)' '  check-threat-model  assert every file:line anchor in docs/THREAT_MODEL.md resolves' '  update-threat-model re-anchor stale threat-model references (the write side of check-threat-model)' '  check-config        assert the documented configuration values are the ones the code reads' '  check-release-archive  assert the release archive carries every file deps/SHA256SUMS records and every file the shipped docs link' '  check-workflow-shell  shellcheck every `run:` block in .github as bash' '  check-python        assert ruff on PATH is the pinned version, then lint and format-check' '  check-yaml          assert yamllint on PATH is the pinned version, then lint .github' '  check-tests-collected  assert every test a source declares ran in a test binary' '  check-test-skips    assert every conditional skip site is named in scripts/print_test_skips.sh' '  check-install-set   assert the plain native install carries exactly the platform library + include/mss.h' '  compile-all           compile every artifact in Debug, installing nothing' '  check-interpreter   assert the resolved Python is the pinned PYTHON_VERSION minor' '  check-parity-tools  assert pefile is importable (only make parity needs it)' '  check-pins          assert the zig, uv, ruff, yamllint, shellcheck, and git-floor pins agree across the tree, no workflow repeats one, the C warning set matches c_flags, and the interpreter meets ruff.toml'\''s floor' '' 'These targets take no arguments, so '\''make check-header --help'\'' is make'\''s own' 'help and the check does not run. The Python gates behind them print their own' 'usage on --help, as '\''python3 scripts/check_header.py --help'\'' ('\''python'\'' where that' 'is the name on PATH; make resolves the same way, via $$PYTHON).' | cat; test $$? -eq 0 -o $$? -eq 141
+	@printf '%s\n' 'Usage: make <target> [VAR=value ...]' '' 'Targets:' '  all        build the library (the default target, same as build)' '  build      build and install the library only (zig build); harnesses compile via '\''zig build harnesses'\''' '  compile-all  compile every artifact in Debug, installing nothing' '  test       run the test suite (zig build test); FILTER=<substr> runs a subset' '  test1      run one filtered test by positional substring (make test1 redbook); MODE=shipped|baseline|v4|sanitize' '  sanitize   run the test suite with the C undefined-behaviour sanitizer (-Dsanitize)' '  test-shipped  run the test suite in the shipped mode (-Doptimize=ReleaseFast)' '  list-tests  print every declared test name, one per line (pick a FILTER substring from it)' '  test-baseline  run the conversion tests at the shipped baseline ISA level' '  test-v4    run the test suite at the pre-5.0 surface (-Dmss-version=4)' '  harnesses  run the native plugin harness in tests/, the one that reaches the dlopen path' '  check      run every Ubuntu CI check (compile-all and test-baseline early): lint, build, compile-all, test, test-shipped, test-v4, test-baseline, check-tests-collected, check-install-set, sanitize, harnesses, cross, cross-targets, check-repro, zig build harnesses, rebuild-native-shipped, verify-artifacts' '  lint       pinned zig fmt, ruff, shellcheck, yamllint, header/vendored/archive parity, workflow shell, pin agreement' '  format     apply zig fmt and ruff format' '  cross      cross-compile the shipped x86-windows DLL' '  cross-targets  cross-compile every other README-claimed target (library only)' '  check-repro  rebuild the shipped DLL (and the native library) from a pristine copy under a different path/TZ/locale and cmp byte for byte' '  parity     diff every -Dmss-version export table against its reference DLL (needs scripts/requirements.txt)' '  setup        fresh-clone setup: check-setup, then setup-tools, then check-setup again (host zig/uv/shellcheck installs stay manual; see CONTRIBUTING.md Setup)' '  setup-tools  create .venv-tools with the pinned ruff/yamllint (needs uv)' '  setup-parity create .venv with pefile for make parity (needs uv)' '  check-setup  name every missing or unpinned contributor tool in one run' '  clean      remove zig-out, .zig-cache, .zig-global-cache, .venv, .venv-tools, release staging, Python and ruff caches and local release archives' '  help       show this message' '' 'Individual checks:' '  check-setup         name every missing or unpinned tool (zig, uv, Python, ruff, yamllint, shellcheck, git, tar, coreutils, objdump, readelf, zip, gh) in one run' '  check-toolchain     assert zig on PATH is the pinned build.zig.zon version' '  check-host-tools    assert pinned shellcheck, ruff, yamllint, a Python 3 interpreter, git at GIT_MIN_VERSION or newer, tar present (GNU at TAR_MIN_VERSION or newer), and sha256sum/shasum present (GNU coreutils at COREUTILS_MIN_VERSION or newer) are installed' '  check-header        assert src/mss.h matches the export table and struct layouts per -Dmss-version' '  check-examples      compile every C snippet in README.md and docs/ against src/mss.h' '  check-versions      assert every -Dmss-version is parity-swept or declared unswept' '  check-release-version  assert .version, the changelog section and footer links, and SBOM.cdx.json agree' '  check-vendored      assert deps/ matches the digests in deps/SHA256SUMS, that each vendored entry names its upstream commit and states the version its own header carries, and that README.md'\''s dependency table agrees with deps/README.md' '  check-sbom          assert SBOM.cdx.json matches the vendored deps and the declared pip pins' '  update-sbom         regenerate SBOM.cdx.json (the write side of check-sbom)' '  check-threat-model  assert every file:line anchor in docs/THREAT_MODEL.md resolves' '  update-threat-model re-anchor stale threat-model references (the write side of check-threat-model)' '  check-config        assert the documented configuration values are the ones the code reads' '  check-release-archive  assert the release archive carries every file deps/SHA256SUMS records and every file the shipped docs link' '  check-workflow-shell  shellcheck every `run:` block in .github as bash' '  check-python        assert ruff on PATH is the pinned version, then lint and format-check' '  check-yaml          assert yamllint on PATH is the pinned version, then lint .github' '  check-tests-collected  assert every test a source declares ran in a test binary' '  check-test-skips    assert every conditional skip site is named in scripts/print_test_skips.sh' '  check-build-modes   assert every timed/run/shipped-compile command selects ReleaseFast or is a named unoptimized use' '  check-install-set   assert the plain native install carries exactly the platform library + include/mss.h' '  compile-all           compile every artifact in Debug, installing nothing' '  check-interpreter   assert the resolved Python is the pinned PYTHON_VERSION minor' '  check-parity-tools  assert pefile is importable (only make parity needs it)' '  check-pins          assert the zig, uv, ruff, yamllint, shellcheck, git-floor, and GNU tar/coreutils-floor pins agree across the tree, no workflow repeats one, the C warning set matches c_flags, and the interpreter meets ruff.toml'\''s floor' '' 'These targets take no arguments, so '\''make check-header --help'\'' is make'\''s own' 'help and the check does not run. The Python gates behind them print their own' 'usage on --help, as '\''python3 scripts/check_header.py --help'\'' ('\''python'\'' where that' 'is the name on PATH; make resolves the same way, via $$PYTHON).' '' 'Exit status: 0 help printed, 1 a write failed, 2 make'\''s own bad invocation' 'or unknown target (its help list goes to stderr).' | cat; rc=$$?; test $$rc -eq 0 -o $$rc -eq 141

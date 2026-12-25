@@ -21,16 +21,22 @@ fn cmemdup(src: []const u8) ?*anyopaque {
 }
 
 pub fn AIL_DLS_load_file(driver_opt: ?*MidiDriver, filename: [*:0]const u8, flags: u32) callconv(.winapi) ?*anyopaque {
-    const driver = driver_opt orelse return null;
-    log("AIL_DLS_load_file(driver={*}, filename={s}, flags={d})\n", .{ driver, filename, flags });
     openmiles.clearLastError();
-    const name = std.mem.span(filename);
+    const driver = driver_opt orelse {
+        openmiles.setLastError("AIL_DLS_load_file: driver is null");
+        return null;
+    };
+    const name = openmiles.boundedCString(filename, std.fs.max_path_bytes) orelse {
+        openmiles.setLastError("AIL_DLS_load_file: file name has no terminator within the path limit");
+        return null;
+    };
+    log("AIL_DLS_load_file(driver={*}, filename={s}, flags={d})\n", .{ driver, name, flags });
     if (openmiles.currentFileCallbacks() != null) {
         // A file the driver already has is that bank, whatever the route:
         // rereading would close the bank the game holds and return a copy.
         if (driver.retainSoundfontForFile(name)) |existing| return existing;
-        if (openmiles.fileCallbackReadAll(openmiles.global_allocator, filename)) |b| {
-            defer openmiles.global_allocator.free(b);
+        if (openmiles.fileCallbackReadAll(openmiles.global_allocator.*, filename)) |b| {
+            defer openmiles.global_allocator.*.free(b);
             // tsf_load_memory takes a C `int`; a larger buffer is bogus, not
             // truncatable (see AIL_DLS_load_memory).
             if (b.len > std.math.maxInt(c_int)) {
@@ -38,7 +44,7 @@ pub fn AIL_DLS_load_file(driver_opt: ?*MidiDriver, filename: [*:0]const u8, flag
                 return null;
             }
             const loaded = driver.loadSoundfontImage(b.ptr, @intCast(b.len)) catch |err| {
-                log("AIL_DLS_load_file: loading '{s}' through the file callbacks failed ({any})\n", .{ std.mem.span(filename), err });
+                log("AIL_DLS_load_file: loading '{s}' through the file callbacks failed ({any})\n", .{ name, err });
                 openmiles.setLastError("Failed to load DLS/SF2 from callback");
                 return null;
             };
@@ -58,8 +64,8 @@ pub fn AIL_DLS_load_file(driver_opt: ?*MidiDriver, filename: [*:0]const u8, flag
             log("AIL_DLS_load_file: callback read failed ({any}); falling back to direct read\n", .{err});
         }
     }
-    return driver.loadDLS(std.mem.span(filename)) catch |err| {
-        log("AIL_DLS_load_file: load '{s}' failed ({any})\n", .{ std.mem.span(filename), err });
+    return driver.loadDLS(name) catch |err| {
+        log("AIL_DLS_load_file: load '{s}' failed ({any})\n", .{ name, err });
         openmiles.setLastError("Failed to load DLS/SoundFont file");
         return null;
     };
@@ -72,14 +78,14 @@ pub fn AIL_DLS_unload_file(driver_opt: ?*MidiDriver, bank: *anyopaque) callconv(
 /// Shared body of AIL_set_filter_DLS_preference and DLSSetAttribute (same SDK
 /// semantics).
 fn setDlsFilterPref(driver: *MidiDriver, name: [*:0]const u8, val: *anyopaque) void {
-    const name_slice = std.mem.span(name);
+    const name_slice = openmiles.boundedCString(name, openmiles.max_caller_string_bytes) orelse return;
     const v: *const f32 = @ptrCast(@alignCast(val));
     // A non-finite preference has no filter meaning and would read back
     // verbatim forever: keep the current value per axis, as the cone and
     // distance setters do. Finite out-of-range values store verbatim.
-    if (std.ascii.eqlIgnoreCase(name_slice, "cutoff")) {
+    if (openmiles.textkey.eqlFolded(name_slice, "cutoff")) {
         if (std.math.isFinite(v.*)) driver.dls_filter_pref_cutoff = v.*;
-    } else if (std.ascii.eqlIgnoreCase(name_slice, "compression")) {
+    } else if (openmiles.textkey.eqlFolded(name_slice, "compression")) {
         if (std.math.isFinite(v.*)) driver.dls_filter_pref_compression = v.*;
     }
 }
@@ -89,11 +95,14 @@ pub fn AIL_set_filter_DLS_preference(driver_opt: ?*MidiDriver, name: [*:0]const 
 }
 pub fn AIL_filter_DLS_attribute(driver_opt: ?*MidiDriver, name: [*:0]const u8, val: *anyopaque) callconv(.winapi) void {
     const driver = driver_opt orelse return;
-    const name_slice = std.mem.span(name);
     const out: *f32 = @ptrCast(@alignCast(val));
-    if (std.ascii.eqlIgnoreCase(name_slice, "cutoff")) {
+    const name_slice = openmiles.boundedCString(name, openmiles.max_caller_string_bytes) orelse {
+        out.* = 0.0;
+        return;
+    };
+    if (openmiles.textkey.eqlFolded(name_slice, "cutoff")) {
         out.* = driver.dls_filter_pref_cutoff;
-    } else if (std.ascii.eqlIgnoreCase(name_slice, "compression")) {
+    } else if (openmiles.textkey.eqlFolded(name_slice, "compression")) {
         out.* = driver.dls_filter_pref_compression;
     } else {
         out.* = 0.0;
@@ -131,7 +140,11 @@ pub fn AIL_filter_DLS_with_XMI(xmi: ?*const anyopaque, dls: ?*const anyopaque, d
     return 1;
 }
 pub fn AIL_DLS_load_memory(driver_opt: ?*MidiDriver, mem: *anyopaque, flags: u32) callconv(.winapi) ?*anyopaque {
-    const driver = driver_opt orelse return null;
+    openmiles.clearLastError();
+    const driver = driver_opt orelse {
+        openmiles.setLastError("AIL_DLS_load_memory: driver is null");
+        return null;
+    };
     _ = flags;
     // No size parameter: take the size from the file header to avoid OOB reads.
     const data: [*c]const u8 = @ptrCast(@alignCast(mem));
@@ -208,7 +221,7 @@ pub fn AIL_DLS_get_info(driver_opt: ?*MidiDriver, info: ?*anyopaque, percent_cpu
         var out: AILDLSINFO = .{};
         const desc = "OpenMiles DLS (TinySoundFont)";
         @memcpy(out.Description[0..desc.len], desc);
-        const cur: i32 = openmiles.satI32(@floatFromInt(driver.soundfont_size_bytes));
+        const cur: i32 = openmiles.satI32(@floatFromInt(driver.soundfontSize()));
         out.CurrentDLSMemory = cur;
         out.LargestSize = cur;
         out.MaxDLSMemory = std.math.maxInt(i32); // no fixed DLS memory cap
@@ -249,10 +262,11 @@ pub fn AIL_DLS_get_reverb_levels(driver_opt: ?*MidiDriver, dry_level: ?*f32, wet
 // drivers the device renders through. Our HDLSDEVICE is a MidiDriver with the
 // named library loaded as its soundfont.
 pub fn AIL_DLS_open(_: ?*MidiDriver, _: ?*DigitalDriver, libname: ?[*:0]const u8, _: u32, _: u32, _: i32, _: i32) callconv(.winapi) ?*openmiles.MidiDriver {
+    openmiles.clearLastError();
     // MidiDriver.init publishes itself as last_midi_driver; keep the previous
     // one so the failure path can restore it rather than leave none current.
     const prev_driver = openmiles.lastMidiDriver();
-    const driver = openmiles.MidiDriver.init(openmiles.global_allocator) catch |err| {
+    const driver = openmiles.MidiDriver.init(openmiles.global_allocator.*) catch |err| {
         log("AIL_DLS_open: driver init failed ({any})\n", .{err});
         openmiles.setLastError("Failed to initialize DLS device");
         return null;
@@ -260,8 +274,14 @@ pub fn AIL_DLS_open(_: ?*MidiDriver, _: ?*DigitalDriver, libname: ?[*:0]const u8
     if (libname) |name| {
         // A handle with no bank would report success and render silence: fail
         // the open, since the requested library did not load.
-        _ = driver.loadDLS(std.mem.span(name)) catch |err| {
-            log("AIL_DLS_open: failed to load DLS library '{s}' ({any})\n", .{ name, err });
+        const bounded_name = openmiles.boundedCString(name, std.fs.max_path_bytes) orelse {
+            driver.deinit();
+            openmiles.setLastMidiDriver(prev_driver);
+            openmiles.setLastError("Failed to load DLS/SoundFont file");
+            return null;
+        };
+        _ = driver.loadDLS(bounded_name) catch |err| {
+            log("AIL_DLS_open: failed to load DLS library '{s}' ({any})\n", .{ bounded_name, err });
             driver.deinit();
             openmiles.setLastMidiDriver(prev_driver);
             openmiles.setLastError("Failed to load DLS/SoundFont file");
@@ -277,10 +297,10 @@ pub fn AIL_DLS_close(driver_opt: ?*MidiDriver, flags: u32) callconv(.winapi) voi
     // The shared close stops and releases this device's sequences before the
     // driver goes. It clears the "current" MIDI driver, so the displaced one
     // goes back into that slot: AIL_open_midi_driver's next caller gets the
-    // app's own driver, not nothing.
-    const displaced = driver.displaced_driver;
-    openmiles.closeMidiDriver(driver);
-    if (displaced) |d| openmiles.setLastMidiDriver(d);
+    // app's own driver, not nothing. The restore rides the table claim: a
+    // repeat close names freed memory, so reading `displaced_driver` there
+    // would deref the freed device and re-restore over a newer current one.
+    if (openmiles.closeDLSMidiDriver(driver)) |displaced| openmiles.setLastMidiDriver(displaced);
 }
 pub fn AIL_set_DLS_processor(driver_opt: ?*MidiDriver, stage: i32, processor: ?*anyopaque) callconv(.winapi) ?*anyopaque {
     const driver = driver_opt orelse return null;
@@ -434,12 +454,12 @@ pub fn AIL_list_DLS(dls: ?*const anyopaque, lst: ?*?*anyopaque, lst_size: ?*u32,
             instruments = std.mem.readInt(u32, data[idx + 8 .. idx + 12][0..4], .little);
         }
     }
-    const title_slice = if (title) |t| std.mem.span(t) else "DLS";
-    const text = std.fmt.allocPrintSentinel(openmiles.global_allocator, "{s}\nDLS bank: {d} bytes, {d} instrument(s)\n", .{ title_slice, sz, instruments }, 0) catch {
+    const title_slice = if (title) |t| (openmiles.boundedCString(t, openmiles.max_caller_string_bytes) orelse "DLS") else "DLS";
+    const text = std.fmt.allocPrintSentinel(openmiles.global_allocator.*, "{s}\nDLS bank: {d} bytes, {d} instrument(s)\n", .{ title_slice, sz, instruments }, 0) catch {
         openmiles.setLastError("AIL_list_DLS: cannot format the listing");
         return 0;
     };
-    defer openmiles.global_allocator.free(text);
+    defer openmiles.global_allocator.*.free(text);
     // Allocated only for a given out-pointer; otherwise nobody could free it.
     if (lst) |pp| pp.* = cmemdup(text[0 .. text.len + 1]) orelse {
         openmiles.setLastError("AIL_list_DLS: cannot allocate the listing");
@@ -557,10 +577,10 @@ pub fn DLSSetAttribute(driver_opt: ?*MidiDriver, name: [*:0]const u8, val: *anyo
 }
 pub fn DLSUnloadAll(driver_opt: ?*MidiDriver) callconv(.c) void {
     const driver = driver_opt orelse return;
-    driver.swapSoundfont(null, true);
-    // Also drop the reported size: AIL_DLS_get_info always returns it, so a
-    // released bank must not keep reporting its length.
-    driver.clearSoundfontSource();
+    // One hold clears the source (reported size included, so AIL_DLS_get_info
+    // stops reporting a released bank) and publishes the empty bank; a
+    // repeat load racing this unload cannot interleave between the two.
+    driver.unloadAllSoundfont();
 }
 pub fn DLSUnloadFile(driver_opt: ?*MidiDriver, bank: *anyopaque) callconv(.c) void {
     AIL_DLS_unload(driver_opt, bank);

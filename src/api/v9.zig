@@ -43,13 +43,11 @@ pub fn AIL_sample_level_mask(s_opt: ?*Sample) callconv(.winapi) u8 {
     const s = s_opt orelse return 0;
     return s.v9LevelMask();
 }
-pub fn AIL_set_sample_3D_spread(s_opt: ?*Sample, spread: f32) callconv(.winapi) void {
+pub fn AIL_set_sample_3D_spread(_: ?*Sample, _: f32) callconv(.winapi) void {
     // Nothing observes the value: the SDK's HSAMPLE.S3D.spread has no reader or
     // getter in the v9 surface, and our 3D mix has no per-sample spread term.
     // SDK spread shaping is the AIL_set_sample_3D_spread_falloff graph below,
     // which is stored.
-    _ = s_opt;
-    _ = spread;
 }
 pub fn AIL_add_clear_state_event_step(event: ?*anyopaque) callconv(.winapi) i32 {
     const e: *openmiles.event.EventConstruct = @ptrCast(@alignCast(event orelse return 0));
@@ -57,7 +55,7 @@ pub fn AIL_add_clear_state_event_step(event: ?*anyopaque) callconv(.winapi) i32 
 }
 pub fn AIL_add_exec_event_event_step(a0: ?*anyopaque, event_name: ?[*:0]const u8) callconv(.winapi) i32 {
     const e: *openmiles.event.EventConstruct = @ptrCast(@alignCast(a0 orelse return 0));
-    const name = if (event_name) |p| std.mem.span(p) else "";
+    const name = if (event_name) |p| (openmiles.boundedCString(p, openmiles.max_caller_string_bytes) orelse return 0) else "";
     return if (e.addOneString(.exec_event, name)) 1 else 0;
 }
 pub fn AIL_add_ramp_event_step(a0: ?*anyopaque, a1: ?*anyopaque, a2: ?*anyopaque, a3: f32, a4: ?*anyopaque, a5: i32, a6: i32, a7: i32) callconv(.winapi) i32 {
@@ -71,14 +69,10 @@ pub fn AIL_add_setblend_event_step(a0: ?*anyopaque, a1: ?*anyopaque, a2: i32, a3
     const ok = e.addSetBlend(a1, a2, @ptrCast(@alignCast(a3)), @ptrCast(@alignCast(a4)), @ptrCast(@alignCast(a5)), @ptrCast(@alignCast(a6)), @ptrCast(@alignCast(a7)), @ptrCast(@alignCast(a8)));
     return if (ok) 1 else 0;
 }
-pub fn AIL_apply_raw_environment_preset(a0: ?*anyopaque, a1: ?*anyopaque) callconv(.winapi) i32 {
-    _ = a0;
-    _ = a1;
+pub fn AIL_apply_raw_environment_preset(_: ?*anyopaque, _: ?*anyopaque) callconv(.winapi) i32 {
     return 0;
 }
-pub fn AIL_apply_raw_sound_preset(a0: ?*anyopaque, a1: ?*anyopaque) callconv(.winapi) i32 {
-    _ = a0;
-    _ = a1;
+pub fn AIL_apply_raw_sound_preset(_: ?*anyopaque, _: ?*anyopaque) callconv(.winapi) i32 {
     return 0;
 }
 var g_trace_cb: ?*anyopaque = null;
@@ -126,7 +120,7 @@ pub fn AIL_file_size_info(filename: ?*anyopaque, caller: ?*anyopaque, line: u32)
 fn findBankAsset(bank_opt: ?*anyopaque, name_opt: ?*anyopaque, kind: openmiles.soundbank.AssetKind) ?*anyopaque {
     const bank: *openmiles.Bank = @ptrCast(@alignCast(bank_opt orelse return null));
     const name_p = name_opt orelse return null;
-    const name = std.mem.span(@as([*:0]const u8, @ptrCast(name_p)));
+    const name = openmiles.boundedCString(@ptrCast(name_p), openmiles.max_caller_string_bytes) orelse return null;
     return @ptrCast(@constCast(bank.assetData(kind, name) orelse return null));
 }
 pub fn AIL_find_environment_preset(bank: ?*anyopaque, name: ?*anyopaque) callconv(.winapi) ?*anyopaque {
@@ -148,6 +142,9 @@ pub fn AIL_get_time() callconv(.winapi) u64 {
 pub fn AIL_mem_alloc_lock_info(size: u32, file: ?*anyopaque, line: u32) callconv(.winapi) ?*anyopaque {
     _ = file;
     _ = line;
+    // Ceiling as in AIL_mem_alloc_lock: refuse a claim past the file-load
+    // bound instead of asking malloc for GiBs on asset-derived sizes.
+    if (@as(u64, size) > openmiles.max_file_load_bytes) return null;
     // +1 so a zero-size request never aliases OOM as a null/non-null
     // coin flip: see AIL_mem_alloc_lock.
     return std.c.malloc(size +| 1);
@@ -203,7 +200,7 @@ pub fn AIL_sample_ms_lookup(s_opt: ?*Sample, milliseconds: i32, actualms: ?*i32)
     // repairs neither; satU32 would still saturate a long position alike,
     // but the intermediate must stay the engine's f64 effective rate.
     const native = @as(f64, @floatFromInt(d.outputSampleRate));
-    const base: f64 = if (s.target_rate) |tr| @as(f64, tr) else native;
+    const base: f64 = if (s.target_rate) |tr| @floatFromInt(tr) else native;
     const effective = base * @as(f64, s.v7_rate_factor);
     const datarate = effective * @as(f64, @floatFromInt(s.bytesPerFrame())); // bytes/sec
     const datapos = datarate * @as(f64, @floatFromInt(milliseconds)) / 1000.0;
@@ -216,7 +213,7 @@ pub fn AIL_sleep(ms: u32) callconv(.winapi) void {
 // MILESBANKSOUNDINFO* out_info) @16: fills info + path, returns buffer requirement.
 pub fn AIL_sound_asset_info(a0: ?*anyopaque, a1: ?*anyopaque, a2: ?*anyopaque, a3: ?*anyopaque) callconv(.winapi) i32 {
     const b: *openmiles.Bank = @ptrCast(@alignCast(a0 orelse return 0));
-    const nm = std.mem.span(@as([*:0]const u8, @ptrCast(a1 orelse return 0)));
+    const nm = openmiles.boundedCString(@ptrCast(a1 orelse return 0), openmiles.max_caller_string_bytes) orelse return 0;
     const out_fn: ?[*]u8 = if (a2) |p| @ptrCast(p) else null;
     const out_info: ?[*]u8 = if (a3) |p| @ptrCast(@alignCast(p)) else null;
     return b.soundAssetInfo(nm, out_fn, out_info);
@@ -235,24 +232,18 @@ pub fn AIL_timer_thread_handle(a0: ?*anyopaque) callconv(.winapi) i32 {
     _ = a0;
     return 0;
 }
-pub fn AIL_unapply_raw_environment_preset(a0: ?*anyopaque, a1: ?*anyopaque) callconv(.winapi) i32 {
-    _ = a0;
-    _ = a1;
+pub fn AIL_unapply_raw_environment_preset(_: ?*anyopaque, _: ?*anyopaque) callconv(.winapi) i32 {
     return 0;
 }
-pub fn AIL_unapply_raw_sound_preset(a0: ?*anyopaque, a1: ?*anyopaque) callconv(.winapi) i32 {
-    _ = a0;
-    _ = a1;
+pub fn AIL_unapply_raw_sound_preset(_: ?*anyopaque, _: ?*anyopaque) callconv(.winapi) i32 {
     return 0;
 }
 pub fn AIL_us_count64() callconv(.winapi) u64 {
     return openmiles.getUsCount64();
 }
 
-// v9 advanced subsystems. The bus mixer, sample groups and system-state stack
-// run on the driver. The event command queue has no engine equivalent yet: its
-// calls have SDK-correct signatures (exact stdcall stack sizes) and return
-// safe defaults.
+// v9 subsystems. The bus mixer, sample groups and system-state stack run on
+// the driver; the event command queue lives in engine/miles_events.zig.
 const DigitalDriver = openmiles.DigitalDriver;
 
 // --- Bus mixer / limiter ---
@@ -324,8 +315,16 @@ pub fn AIL_schedule_start_sample(s_opt: ?*Sample, mix_time_to_start: u64) callco
     // sample-accurately. mix_time_to_start is mixer time in ms (not the
     // per-sample position AIL_sample_mixed_ms returns); the engine clock counts
     // PCM frames (AIL_digital_mixed_samples), so convert here. start() runs
-    // first because it clears any earlier schedule on the voice. Clearing
-    // is_started makes this an explicit new start, not a duplicate.
+    // first because it clears any earlier schedule on the voice.
+    //
+    // A repeat scheduling the time already armed on a started voice is the
+    // same logical operation (a retried or replayed call): re-running would
+    // rewind the sound and re-fire SOB, while AIL_start_sample twice is a
+    // no-op. The armed time is the dedup token, as in Sequence's fade key.
+    // A different time is an explicit new start: clearing is_started here
+    // (only) makes it one. start()/stop()/end() clear the token with the
+    // voice, so a later schedule of a previously-used time still starts.
+    if (s.is_started.load(.acquire) and s.v9_schedule_time == mix_time_to_start) return;
     s.is_started.store(false, .release);
     s.start();
     s.setScheduledStartMs(mix_time_to_start);
@@ -420,25 +419,27 @@ const GroupMatches = struct {
 
     fn append(self: *GroupMatches, s: *Sample) void {
         if (self.heap_failed) return;
-        if (self.len < self.stack.len and self.heap.items.len == 0) {
+        if (self.heap.items.len == 0 and self.len < group_scratch_cap) {
             // Still in the stack tier (heap untouched): grow into it.
-            if (self.len < group_scratch_cap) {
-                self.stack[self.len] = s;
-                self.len += 1;
-                return;
-            }
+            self.stack[self.len] = s;
+            self.len += 1;
+            return;
         }
-        if (self.heap.items.len == 0 and self.len == group_scratch_cap) {
+        if (self.heap.items.len == 0) {
             // First overflow: move the stack tier to the heap once.
-            self.heap.appendSlice(openmiles.global_allocator, self.stack[0..self.len]) catch {
+            self.heap.appendSlice(openmiles.global_allocator.*, self.stack[0..self.len]) catch |err| {
+                log("AIL_start/stop/resume/end_sample_group cannot collect group matches: moving {d} matches to the heap failed ({any}); the action applies to none collected\n", .{ self.len, err });
                 self.heap_failed = true;
                 return;
             };
+            self.len = self.heap.items.len;
         }
-        self.heap.append(openmiles.global_allocator, s) catch {
+        self.heap.append(openmiles.global_allocator.*, s) catch |err| {
+            log("AIL_start/stop/resume/end_sample_group cannot collect a group match ({any}); remaining matches are skipped\n", .{err});
             self.heap_failed = true;
+            return;
         };
-        if (!self.heap_failed) self.len += 1;
+        self.len = self.heap.items.len;
     }
 
     fn items(self: *const GroupMatches) []const *Sample {
@@ -447,28 +448,31 @@ const GroupMatches = struct {
     }
 
     fn deinit(self: *GroupMatches) void {
-        self.heap.deinit(openmiles.global_allocator);
+        self.heap.deinit(openmiles.global_allocator.*);
     }
 };
 
-fn sampleGroup(dig: ?*DigitalDriver, match_id: i32, set_to_id: i32, op: GroupOp) void {
-    const d = dig orelse return;
-    // Collect matches under registry_mutex, act unlocked: registry
-    // membership must pin while collecting (a concurrent release unlinks
-    // and frees its handle under the same lock), but start() fires the SOB
-    // callback (user code) which may allocate or release a sample and
-    // would deadlock on the lock. A handle released between collect and
-    // act is the caller's own use-after-release, as with any handle API;
-    // the walk itself can no longer tear.
+// Collect matches under registry_mutex, act unlocked: registry membership
+// must pin while collecting (a concurrent release unlinks and frees its
+// handle under the same lock), but the act fires user callbacks (SOB/EOS)
+// which may allocate or release a sample and would deadlock on the lock.
+// A handle released between collect and act is the caller's own
+// use-after-release, as with any handle API; the walk itself cannot tear.
+fn collectGroup(d: *DigitalDriver, match_id: i32, matches: *GroupMatches) void {
     d.registry_mutex.lockUncancelable(openmiles.io);
-    var matches: GroupMatches = .{};
-    defer matches.deinit();
     for (d.samples.items) |s| {
         if (s.v9Id() != match_id) continue;
         matches.append(s);
         if (matches.heap_failed) break;
     }
     d.registry_mutex.unlock(openmiles.io);
+}
+
+fn sampleGroup(dig: ?*DigitalDriver, match_id: i32, set_to_id: i32, op: GroupOp) void {
+    const d = dig orelse return;
+    var matches: GroupMatches = .{};
+    defer matches.deinit();
+    collectGroup(d, match_id, &matches);
     if (matches.heap_failed) {
         log("sampleGroup: cannot collect group {d}; acting on the {d} matches collected so far\n", .{ match_id, matches.items().len });
     }
@@ -492,22 +496,11 @@ pub fn AIL_resume_sample_group(dig: ?*DigitalDriver, resume_id: i32, set_to_id: 
 }
 pub fn AIL_end_sample_group(dig: ?*DigitalDriver, end_id: i32) callconv(.winapi) void {
     const d = dig orelse return;
-    // Collect matches under registry_mutex, act unlocked: end() fires the
-    // EOS callback (user code) and the callback may release a sample or
-    // allocate a new one, which takes the lock. A handle released between
-    // collect and act is the caller's own use-after-release, as with any
-    // other handle API; the walk itself can no longer tear. end()'s status
-    // guard skips already-terminal members, so a repeated group end is a
-    // no-op for them.
-    d.registry_mutex.lockUncancelable(openmiles.io);
+    // end()'s status guard skips already-terminal members, so a repeated
+    // group end is a no-op for them.
     var matches: GroupMatches = .{};
     defer matches.deinit();
-    for (d.samples.items) |s| {
-        if (s.v9Id() != end_id) continue;
-        matches.append(s);
-        if (matches.heap_failed) break;
-    }
-    d.registry_mutex.unlock(openmiles.io);
+    collectGroup(d, end_id, &matches);
     if (matches.heap_failed) {
         log("AIL_end_sample_group: cannot collect group {d}; ending the matches collected so far\n", .{end_id});
     }
@@ -566,70 +559,51 @@ pub fn AIL_set_sample_3D_position_segments(s_opt: ?*Sample, segments: ?*anyopaqu
 }
 
 // --- Event command queue (audition/remote-control build API) ---
-// The deferred command queue is not implemented. These match the SDK
-// signatures (return types matter: S32 in EAX, U64 in EDX:EAX) and report
-// benign success so the caller's result register is defined. Builders return
-// the running token; the *_start/*_by_name/*_end_named finalizers return an id.
-var g_enqueue_token: std.atomic.Value(i32) = .init(1);
+// State lives in engine/miles_events.zig (the enqueueEvent* functions,
+// max_pending_enqueues, clearPendingEnqueues); these AIL_* wrappers are
+// the ABI only, exactly as api/miles.zig wraps the same module. Keeping
+// the queue there lets MilesShutdownEventSystem clear it through
+// openmiles.miles_events instead of importing this sibling api file.
 pub fn AIL_enqueue_event_start() callconv(.winapi) i32 {
-    // fetchAdd: builders on two threads must each get a distinct token;
-    // a plain += is a lost-update race that hands out duplicates.
-    return g_enqueue_token.fetchAdd(1, .acq_rel) + 1;
+    return openmiles.miles_events.enqueueEventStart();
 }
 pub fn AIL_enqueue_event_cancel(token: i32) callconv(.winapi) void {
-    _ = token;
+    openmiles.miles_events.enqueueEventCancel(token);
 }
 pub fn AIL_enqueue_event_context(token: ?*i32, system: ?*anyopaque) callconv(.winapi) i32 {
-    _ = system;
-    return if (token) |t| t.* else 0;
+    return openmiles.miles_events.enqueueEventContext(token, system);
 }
 pub fn AIL_enqueue_event_end_named(token: i32, name: ?*anyopaque) callconv(.winapi) u64 {
-    _ = name;
-    return @intCast(@max(token, 0));
+    return openmiles.miles_events.enqueueEventEndNamed(token, name);
 }
-pub fn AIL_enqueue_event_selection(token: ?*i32, selection: u32) callconv(.winapi) i32 {
-    _ = selection;
+pub fn AIL_enqueue_event_selection(token: ?*i32, _: u32) callconv(.winapi) i32 {
     return if (token) |t| t.* else 0;
 }
-pub fn AIL_enqueue_event_filter(token: ?*i32, apply_to_id: u64) callconv(.winapi) i32 {
-    _ = apply_to_id;
+pub fn AIL_enqueue_event_filter(token: ?*i32, _: u64) callconv(.winapi) i32 {
     return if (token) |t| t.* else 0;
 }
 pub fn AIL_enqueue_event_variablef(token: ?*i32, name: ?*anyopaque, value: f32) callconv(.winapi) i32 {
-    _ = name;
-    _ = value;
-    return if (token) |t| t.* else 0;
+    return openmiles.miles_events.enqueueEventVariablef(token, name, value);
 }
-pub fn AIL_enqueue_event_buffer(token: ?*i32, user_buffer: ?*anyopaque, user_buffer_len: i32, user_buffer_is_ptr: i32) callconv(.winapi) i32 {
-    _ = user_buffer;
-    _ = user_buffer_len;
-    _ = user_buffer_is_ptr;
-    return if (token) |t| t.* else 0;
+pub fn AIL_enqueue_event_buffer(token: ?*i32, user_buffer: ?*anyopaque, user_buffer_len: i32, _: i32) callconv(.winapi) i32 {
+    return openmiles.miles_events.enqueueEventBuffer(token, user_buffer, user_buffer_len, 0);
 }
-pub fn AIL_enqueue_event_position(token: ?*i32, x: f32, y: f32, z: f32) callconv(.winapi) i32 {
-    _ = x;
-    _ = y;
-    _ = z;
+pub fn AIL_enqueue_event_position(token: ?*i32, _: f32, _: f32, _: f32) callconv(.winapi) i32 {
     return if (token) |t| t.* else 0;
 }
 pub fn AIL_enqueue_event_velocity(token: ?*i32, _: f32, _: f32, _: f32, _: f32) callconv(.winapi) i32 {
     return if (token) |t| t.* else 0;
 }
 pub fn AIL_event_system_command_queue_remaining() callconv(.winapi) u32 {
-    return 0;
+    return openmiles.miles_events.eventSystemCommandQueueRemaining();
 }
-pub fn AIL_set_event_settings(a0: i32) callconv(.winapi) void {
-    _ = a0;
-}
-pub fn AIL_set_event_sample_functions(a0: ?*anyopaque, a1: ?*anyopaque) callconv(.winapi) void {
-    _ = a0;
-    _ = a1;
-}
+pub fn AIL_set_event_settings(_: i32) callconv(.winapi) void {}
+pub fn AIL_set_event_sample_functions(_: ?*anyopaque, _: ?*anyopaque) callconv(.winapi) void {}
 
 // --- Event-step builders (event VM bytecode) ---
 pub fn AIL_add_enable_limit_event_step(a0: ?*anyopaque, a1: ?*anyopaque) callconv(.winapi) i32 {
     const e: *openmiles.event.EventConstruct = @ptrCast(@alignCast(a0 orelse return 0));
-    const name = if (a1) |p| std.mem.span(@as([*:0]const u8, @ptrCast(p))) else "";
+    const name = if (a1) |p| (openmiles.boundedCString(@ptrCast(p), openmiles.max_caller_string_bytes) orelse return 0) else "";
     return if (e.addOneString(.enable_limit, name)) 1 else 0;
 }
 pub fn AIL_add_move_var_event_step(a0: ?*anyopaque, a1: ?*anyopaque, a2: ?*anyopaque, a3: ?*anyopaque, a4: ?*anyopaque) callconv(.winapi) i32 {

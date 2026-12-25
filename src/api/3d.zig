@@ -6,9 +6,18 @@ const log = openmiles.log;
 const DigitalDriver = openmiles.DigitalDriver;
 const Provider = openmiles.Provider;
 
+/// Attribute-name identity, as every other name registry in the tree
+/// (bank/event names, filter properties, RIB entries): case-folded plus
+/// NFC via textkey, so "obstruction" and a decomposed spelling answer the
+/// enumerated "Obstruction". These dispatchers were the last exact-byte
+/// compares; a differently cased preference name silently no-oped.
+fn attrEql(n: []const u8, want: []const u8) bool {
+    return openmiles.textkey.eqlFolded(n, want);
+}
+
 pub fn AIL_enumerate_3D_providers(next: *?*anyopaque, handle: *?*Provider, name: *[*:0]const u8) callconv(.winapi) i32 {
     log("AIL_enumerate_3D_providers(next={*}, handle={*}, name={*})\n", .{ next, handle, name });
-    const idx: usize = if (next.*) |v| @intFromPtr(v) else 0;
+    const idx: usize = openmiles.enumCursorIndex(next.*);
     if (idx == 0 and openmiles.startupProvider() != null) {
         handle.* = openmiles.startupProvider();
         name.* = "OpenMiles Software 3D";
@@ -20,7 +29,11 @@ pub fn AIL_enumerate_3D_providers(next: *?*anyopaque, handle: *?*Provider, name:
     return 0;
 }
 pub fn AIL_allocate_3D_sample_handle(driver_opt: ?*DigitalDriver) callconv(.winapi) ?*anyopaque {
-    const driver = driver_opt orelse return null;
+    openmiles.clearLastError();
+    const driver = driver_opt orelse {
+        openmiles.setLastError("AIL_allocate_3D_sample_handle: driver is null");
+        return null;
+    };
     log("AIL_allocate_3D_sample_handle(driver={*})\n", .{driver});
     const s = openmiles.Sample3D.init(driver) catch |err| {
         log("AIL_allocate_3D_sample_handle(driver={*}): Sample3D.init failed ({any})\n", .{ driver, err });
@@ -36,8 +49,15 @@ pub fn AIL_release_3D_sample_handle(s: ?*anyopaque) callconv(.winapi) void {
     sample.deinit();
 }
 pub fn AIL_set_3D_sample_file(s: ?*anyopaque, data: ?*anyopaque) callconv(.winapi) i32 {
-    const p = s orelse return 0;
-    const d = data orelse return 0;
+    openmiles.clearLastError();
+    const p = s orelse {
+        openmiles.setLastError("AIL_set_3D_sample_file: sample is null");
+        return 0;
+    };
+    const d = data orelse {
+        openmiles.setLastError("AIL_set_3D_sample_file: data is null");
+        return 0;
+    };
     log("AIL_set_3D_sample_file(s={*}, data={*})\n", .{ p, d });
     const sample: *openmiles.Sample3D = @ptrCast(@alignCast(p));
     const raw: [*]const u8 = @ptrCast(@alignCast(d));
@@ -131,7 +151,7 @@ pub fn AIL_start_3D_sample(s: ?*anyopaque) callconv(.winapi) void {
 pub fn AIL_stop_3D_sample(s: ?*anyopaque) callconv(.winapi) void {
     const p = s orelse return;
     const sample: *openmiles.Sample3D = @ptrCast(@alignCast(p));
-    sample.pause();
+    sample.stop();
 }
 pub fn AIL_resume_3D_sample(s: ?*anyopaque) callconv(.winapi) void {
     const p = s orelse return;
@@ -228,11 +248,21 @@ pub fn AIL_set_3D_user_data(s: ?*anyopaque, index: i32, value: u32) callconv(.wi
     sample.user_data[openmiles.userDataIndex(index)].store(value, .release);
 }
 pub fn AIL_set_3D_sample_info(s: ?*anyopaque, info: ?*anyopaque) callconv(.winapi) i32 {
-    const p = s orelse return 0;
-    const i = info orelse return 0;
+    openmiles.clearLastError();
+    const p = s orelse {
+        openmiles.setLastError("AIL_set_3D_sample_info: sample is null");
+        return 0;
+    };
+    const i = info orelse {
+        openmiles.setLastError("AIL_set_3D_sample_info: info is null");
+        return 0;
+    };
     const sample: *openmiles.Sample3D = @ptrCast(@alignCast(p));
     const si: *openmiles.AILSOUNDINFO = @ptrCast(@alignCast(i));
-    if (si.data_ptr == null or si.data_len == 0) return 0;
+    if (si.data_ptr == null or si.data_len == 0) {
+        openmiles.setLastError("AIL_set_3D_sample_info: no PCM data");
+        return 0;
+    }
     // data_len is a caller-supplied u32 with no other bound: a bad
     // AILSOUNDINFO would have loadFromPcm slice up to 4 GiB over a pointer of
     // unknown extent. Hold it to the cap every untrusted image gets
@@ -332,63 +362,63 @@ pub fn AIL_3D_sample_exclusion(s: ?*anyopaque) callconv(.winapi) f32 {
 pub fn AIL_set_3D_sample_preference(s: ?*anyopaque, name: [*:0]const u8, val: *anyopaque) callconv(.winapi) void {
     const p = s orelse return;
     const sample: *openmiles.Sample3D = @ptrCast(@alignCast(p));
-    const n = std.mem.span(name);
-    if (std.mem.eql(u8, n, "Obstruction")) {
+    const n = openmiles.boundedCString(name, openmiles.max_caller_string_bytes) orelse return;
+    if (attrEql(n, "Obstruction")) {
         const v: *const f32 = @ptrCast(@alignCast(val));
         sample.setObstruction(v.*);
-    } else if (std.mem.eql(u8, n, "Occlusion")) {
+    } else if (attrEql(n, "Occlusion")) {
         const v: *const f32 = @ptrCast(@alignCast(val));
         sample.setOcclusion(v.*);
-    } else if (std.mem.eql(u8, n, "Effects level")) {
+    } else if (attrEql(n, "Effects level")) {
         const v: *const f32 = @ptrCast(@alignCast(val));
         // Same clamp as AIL_set_3D_sample_effects_level, which writes the
         // same field, so a preference file cannot raise it past 1.0.
         sample.effects_level = openmiles.clampUnit(v.*);
-    } else if (std.mem.eql(u8, n, "Exclusion")) {
+    } else if (attrEql(n, "Exclusion")) {
         const v: *const f32 = @ptrCast(@alignCast(val));
         sample.exclusion = v.*;
-    } else if (std.mem.eql(u8, n, "Position")) {
+    } else if (attrEql(n, "Position")) {
         const v: *const [3]f32 = @ptrCast(@alignCast(val));
         sample.setPosition(v.*[0], v.*[1], v.*[2]);
-    } else if (std.mem.eql(u8, n, "Velocity")) {
+    } else if (attrEql(n, "Velocity")) {
         const v: *const [4]f32 = @ptrCast(@alignCast(val));
         // The 4th component is the magnitude (the getter writes 1.0, having
         // no magnitude out-param): scale by it, as AIL_set_3D_velocity scales
         // by its factor, so [dir, 2] is not unit speed.
         sample.setVelocity(v.*[0] * v.*[3], v.*[1] * v.*[3], v.*[2] * v.*[3]);
-    } else if (std.mem.eql(u8, n, "Orientation")) {
+    } else if (attrEql(n, "Orientation")) {
         const v: *const [6]f32 = @ptrCast(@alignCast(val));
         sample.setOrientation(v.*[0], v.*[1], v.*[2], v.*[3], v.*[4], v.*[5]);
-    } else if (std.mem.eql(u8, n, "Frequency") or std.mem.eql(u8, n, "Playback rate")) {
+    } else if (attrEql(n, "Frequency") or attrEql(n, "Playback rate")) {
         const v: *const i32 = @ptrCast(@alignCast(val));
         sample.setPlaybackRate(v.*);
-    } else if (std.mem.eql(u8, n, "Volume")) {
+    } else if (attrEql(n, "Volume")) {
         const v: *const i32 = @ptrCast(@alignCast(val));
         sample.setVolume(v.*);
-    } else if (std.mem.eql(u8, n, "Minimum distance")) {
+    } else if (attrEql(n, "Minimum distance")) {
         const v: *const f32 = @ptrCast(@alignCast(val));
         // Through the pair setter, so the SDK's min <= max swap applies as in
         // AIL_set_3D_sample_distances; min > max is undefined in the
         // spatializer.
         sample.setMinMaxDistance(v.*, sample.max_distance);
-    } else if (std.mem.eql(u8, n, "Maximum distance")) {
+    } else if (attrEql(n, "Maximum distance")) {
         const v: *const f32 = @ptrCast(@alignCast(val));
         sample.setMinMaxDistance(sample.min_distance, v.*);
-    } else if (std.mem.eql(u8, n, "Cone inner angle")) {
+    } else if (attrEql(n, "Cone inner angle")) {
         const v: *const f32 = @ptrCast(@alignCast(val));
         if (std.math.isFinite(v.*)) sample.cone_inner_rad = openmiles.satConeRad(v.* * openmiles.deg2rad);
         sample.applyCone();
-    } else if (std.mem.eql(u8, n, "Cone outer angle")) {
+    } else if (attrEql(n, "Cone outer angle")) {
         const v: *const f32 = @ptrCast(@alignCast(val));
         if (std.math.isFinite(v.*)) sample.cone_outer_rad = openmiles.satConeRad(v.* * openmiles.deg2rad);
         sample.applyCone();
-    } else if (std.mem.eql(u8, n, "Cone outer volume")) {
+    } else if (attrEql(n, "Cone outer volume")) {
         const v: *const f32 = @ptrCast(@alignCast(val));
         // Non-finite guard as for the angles above: @min/@max would skip a
         // NaN (a silent full-volume cone), and Inf is an infinite multiplier.
         if (std.math.isFinite(v.*)) sample.cone_outer_volume = v.*;
         sample.applyCone();
-    } else if (std.mem.eql(u8, n, "Loop count")) {
+    } else if (attrEql(n, "Loop count")) {
         const v: *const i32 = @ptrCast(@alignCast(val));
         sample.setLoopCount(v.*);
     }
@@ -396,30 +426,30 @@ pub fn AIL_set_3D_sample_preference(s: ?*anyopaque, name: [*:0]const u8, val: *a
 pub fn AIL_3D_sample_attribute(s: ?*anyopaque, name: [*:0]const u8, val: *anyopaque) callconv(.winapi) void {
     const sp = s orelse return;
     const sample: *openmiles.Sample3D = @ptrCast(@alignCast(sp));
-    const n = std.mem.span(name);
-    if (std.mem.eql(u8, n, "Obstruction")) {
+    const n = openmiles.boundedCString(name, openmiles.max_caller_string_bytes) orelse return;
+    if (attrEql(n, "Obstruction")) {
         const v: *f32 = @ptrCast(@alignCast(val));
         v.* = sample.obstruction;
-    } else if (std.mem.eql(u8, n, "Occlusion")) {
+    } else if (attrEql(n, "Occlusion")) {
         const v: *f32 = @ptrCast(@alignCast(val));
         v.* = sample.occlusion;
-    } else if (std.mem.eql(u8, n, "Effects level")) {
+    } else if (attrEql(n, "Effects level")) {
         const v: *f32 = @ptrCast(@alignCast(val));
         v.* = sample.effects_level;
-    } else if (std.mem.eql(u8, n, "Position")) {
+    } else if (attrEql(n, "Position")) {
         // Stored MSS-space position; the ma_sound copy has Z negated for
         // miniaudio's right-handed space.
         const v: *[3]f32 = @ptrCast(@alignCast(val));
         v.*[0] = sample.pos_x;
         v.*[1] = sample.pos_y;
         v.*[2] = sample.pos_z;
-    } else if (std.mem.eql(u8, n, "Velocity")) {
+    } else if (attrEql(n, "Velocity")) {
         const v: *[4]f32 = @ptrCast(@alignCast(val));
         v.*[0] = sample.velocity_x;
         v.*[1] = sample.velocity_y;
         v.*[2] = sample.velocity_z;
         v.*[3] = 1.0;
-    } else if (std.mem.eql(u8, n, "Orientation")) {
+    } else if (attrEql(n, "Orientation")) {
         const v: *[6]f32 = @ptrCast(@alignCast(val));
         v.*[0] = sample.orient_fx;
         v.*[1] = sample.orient_fy;
@@ -427,34 +457,34 @@ pub fn AIL_3D_sample_attribute(s: ?*anyopaque, name: [*:0]const u8, val: *anyopa
         v.*[3] = sample.orient_ux;
         v.*[4] = sample.orient_uy;
         v.*[5] = sample.orient_uz;
-    } else if (std.mem.eql(u8, n, "Minimum distance")) {
+    } else if (attrEql(n, "Minimum distance")) {
         const v: *f32 = @ptrCast(@alignCast(val));
         v.* = if (sample.is_initialized) openmiles.ma.ma_sound_get_min_distance(&sample.sound) else sample.min_distance;
-    } else if (std.mem.eql(u8, n, "Maximum distance")) {
+    } else if (attrEql(n, "Maximum distance")) {
         const v: *f32 = @ptrCast(@alignCast(val));
         v.* = if (sample.is_initialized) openmiles.ma.ma_sound_get_max_distance(&sample.sound) else sample.max_distance;
-    } else if (std.mem.eql(u8, n, "Cone inner angle")) {
+    } else if (attrEql(n, "Cone inner angle")) {
         const v: *f32 = @ptrCast(@alignCast(val));
         v.* = openmiles.coneDegFromRad(sample.cone_inner_rad);
-    } else if (std.mem.eql(u8, n, "Cone outer angle")) {
+    } else if (attrEql(n, "Cone outer angle")) {
         const v: *f32 = @ptrCast(@alignCast(val));
         v.* = openmiles.coneDegFromRad(sample.cone_outer_rad);
-    } else if (std.mem.eql(u8, n, "Cone outer volume")) {
+    } else if (attrEql(n, "Cone outer volume")) {
         const v: *f32 = @ptrCast(@alignCast(val));
         v.* = sample.cone_outer_volume;
-    } else if (std.mem.eql(u8, n, "Frequency") or std.mem.eql(u8, n, "Playback rate")) {
+    } else if (attrEql(n, "Frequency") or attrEql(n, "Playback rate")) {
         const v: *i32 = @ptrCast(@alignCast(val));
         v.* = sample.playbackRate();
-    } else if (std.mem.eql(u8, n, "Volume")) {
+    } else if (attrEql(n, "Volume")) {
         const v: *i32 = @ptrCast(@alignCast(val));
         v.* = sample.original_volume;
-    } else if (std.mem.eql(u8, n, "Exclusion")) {
+    } else if (attrEql(n, "Exclusion")) {
         const v: *f32 = @ptrCast(@alignCast(val));
         v.* = sample.exclusion;
-    } else if (std.mem.eql(u8, n, "Status")) {
+    } else if (attrEql(n, "Status")) {
         const v: *u32 = @ptrCast(@alignCast(val));
         v.* = @backingInt(sample.status());
-    } else if (std.mem.eql(u8, n, "Loop count")) {
+    } else if (attrEql(n, "Loop count")) {
         const v: *i32 = @ptrCast(@alignCast(val));
         // The remaining count, as AIL_3D_sample_loop_count (the SDK field
         // decrements during playback).
@@ -576,6 +606,7 @@ pub fn AIL_close_3D_listener(listener: *anyopaque) callconv(.winapi) void {
     _ = listener;
 }
 pub fn AIL_open_3D_object(provider: *anyopaque) callconv(.winapi) ?*anyopaque {
+    openmiles.clearLastError();
     const dig = providerDriver(provider) orelse {
         openmiles.setLastError("No digital driver for 3D object");
         return null;
@@ -601,17 +632,17 @@ fn providerDriver(provider: *anyopaque) ?*DigitalDriver {
 }
 pub fn AIL_3D_provider_attribute(provider: *anyopaque, name: [*:0]const u8, val: *anyopaque) callconv(.winapi) void {
     const dig = providerDriver(provider) orelse return;
-    const n = std.mem.span(name);
-    if (std.mem.eql(u8, n, "Rolloff factor")) {
+    const n = openmiles.boundedCString(name, openmiles.max_caller_string_bytes) orelse return;
+    if (attrEql(n, "Rolloff factor")) {
         const v: *f32 = @ptrCast(@alignCast(val));
         v.* = dig.rolloffFactor();
-    } else if (std.mem.eql(u8, n, "Doppler factor")) {
+    } else if (attrEql(n, "Doppler factor")) {
         const v: *f32 = @ptrCast(@alignCast(val));
         v.* = dig.dopplerFactor();
-    } else if (std.mem.eql(u8, n, "Distance factor")) {
+    } else if (attrEql(n, "Distance factor")) {
         const v: *f32 = @ptrCast(@alignCast(val));
         v.* = dig.distanceFactor();
-    } else if (std.mem.eql(u8, n, "Maximum supported samples")) {
+    } else if (attrEql(n, "Maximum supported samples")) {
         // How many 3D samples the provider plays at once. Games (LithTech
         // Talon's sound manager, AvP2) size their 3D voice pool from it,
         // read into an uninitialised local, so it must be answered.
@@ -619,8 +650,8 @@ pub fn AIL_3D_provider_attribute(provider: *anyopaque, name: [*:0]const u8, val:
         // preference, so a game that raised it sizes its pool to the mixer
         // it got.
         const v: *i32 = @ptrCast(@alignCast(val));
-        v.* = openmiles.getPreference(if (openmiles.mss_version >= 90) 3 else @backingInt(openmiles.Pref.DIG_MIXER_CHANNELS));
-    } else if (std.mem.eql(u8, n, "EAX environment selection")) {
+        v.* = openmiles.getPreference(openmiles.digMixerChannelsSlot());
+    } else if (attrEql(n, "EAX environment selection")) {
         // -1: no EAX (games test the attribute against -1 to detect EAX).
         const v: *i32 = @ptrCast(@alignCast(val));
         v.* = -1;
@@ -628,20 +659,20 @@ pub fn AIL_3D_provider_attribute(provider: *anyopaque, name: [*:0]const u8, val:
 }
 pub fn AIL_set_3D_provider_preference(provider: *anyopaque, name: [*:0]const u8, val: *anyopaque) callconv(.winapi) void {
     const dig = providerDriver(provider) orelse return;
-    const n = std.mem.span(name);
+    const n = openmiles.boundedCString(name, openmiles.max_caller_string_bytes) orelse return;
     // Delegate to the AIL_set_3D_*_factor setters so these also propagate to
     // live samples (ma rolloff / doppler).
-    if (std.mem.eql(u8, n, "Rolloff factor")) {
+    if (attrEql(n, "Rolloff factor")) {
         AIL_set_3D_rolloff_factor(dig, @as(*const f32, @ptrCast(@alignCast(val))).*);
-    } else if (std.mem.eql(u8, n, "Doppler factor")) {
+    } else if (attrEql(n, "Doppler factor")) {
         AIL_set_3D_doppler_factor(dig, @as(*const f32, @ptrCast(@alignCast(val))).*);
-    } else if (std.mem.eql(u8, n, "Distance factor")) {
+    } else if (attrEql(n, "Distance factor")) {
         AIL_set_3D_distance_factor(dig, @as(*const f32, @ptrCast(@alignCast(val))).*);
     }
 }
-// The cursor in `next` is the table index; 0 on the first call.
+// The cursor in `next` is the table index; null or MSS_FIRST starts.
 fn enumerateAttrs(next: *?*anyopaque, name: *[*:0]const u8, table: []const [*:0]const u8) i32 {
-    const idx: usize = if (next.*) |v| @intFromPtr(v) else 0;
+    const idx: usize = openmiles.enumCursorIndex(next.*);
     if (idx < table.len) {
         name.* = table[idx];
         next.* = @ptrFromInt(idx + 1);

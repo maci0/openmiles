@@ -17,6 +17,8 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const wide = @import("wide.zig");
+const logger = @import("logger.zig");
+const log = logger.log;
 const native_os = builtin.os.tag;
 
 /// std.DynLib's condition for its relocation-less ElfDynLib backend. It names
@@ -25,8 +27,9 @@ const needs_elf_fixup = native_os == .linux and
     (!builtin.link_libc or (builtin.abi == .musl and builtin.link_mode == .static));
 
 /// The relocation that rebases a pointer against the load base, or null for an
-/// architecture whose RELATIVE value this build cannot name (the pass below
-/// then does not apply). std.elf has relocation enums only for the six 64-bit
+/// architecture whose RELATIVE value this build cannot name (fixupImage then
+/// refuses a dynamic image instead of loading it half-repaired). std.elf has
+/// relocation enums only for the six 64-bit
 /// architectures below; the 32-bit values are ABI constants (R_386_RELATIVE =
 /// 8, R_ARM_RELATIVE = 23) given numerically, identical on every i386/arm ABI
 /// variant targeted. The writable-segment recopy before this pass is
@@ -52,15 +55,23 @@ pub const DynLib = if (native_os == .windows) WindowsDynLib else StdDynLib;
 /// needs (open / close / lookup).
 const StdDynLib = struct {
     inner: std.DynLib,
+    // std's close undefines the inner handle (munmap of the image, or
+    // dlclose), so a repeat close unmaps/frees undefined memory: ElfDynLib
+    // munmaps a poisoned slice, DlDynLib dlcloses a poisoned handle and
+    // hits unreachable. The flag makes a repeat close a no-op, as every
+    // other handle release in the tree is.
+    closed: bool = false,
 
     pub fn open(path: []const u8) !DynLib {
         var self: DynLib = .{ .inner = try std.DynLib.open(path) };
-        errdefer self.inner.close();
+        errdefer self.close();
         if (comptime needs_elf_fixup) try applyElfFixups(&self.inner, path);
         return self;
     }
 
     pub fn close(self: *DynLib) void {
+        if (self.closed) return;
+        self.closed = true;
         self.inner.close();
     }
 
@@ -91,33 +102,57 @@ fn programHeaderTableFits(eh: *const std.elf.ElfN.Ehdr, img_len: usize) bool {
 const SegmentSource = struct {
     /// The open file a real image is read back from, or null when the image
     /// already holds every byte a segment claims.
-    fd: ?*const std.posix.fd_t,
-    readAt: *const fn (fd: ?*const std.posix.fd_t, offset: u64, buf: []u8) anyerror!void,
+    fd: ?*const std.Io.File,
+    readAt: *const fn (fd: ?*const std.Io.File, offset: u64, buf: []u8) anyerror!void,
 };
 
 /// Fill `buf` from file `fd` at `offset`. A short read is a truncated file
 /// (the segment claims bytes the file lacks), not an error to retry past.
-fn readSegmentFromFd(fd: ?*const std.posix.fd_t, offset: u64, buf: []u8) anyerror!void {
+fn readSegmentFromFd(fd: ?*const std.Io.File, offset: u64, buf: []u8) anyerror!void {
     var got: usize = 0;
     while (got < buf.len) {
-        const rc = std.os.linux.pread((fd orelse return error.ImageFixupFailed).*, buf[got..].ptr, buf.len - got, @intCast(offset +| @as(u64, got)));
-        switch (std.os.linux.errno(rc)) {
-            .SUCCESS => {
-                if (rc == 0) return error.ImageFixupFailed; // truncated file
-                got += rc;
-            },
-            .INTR => continue,
-            else => return error.ImageFixupFailed,
+        // `readPositionalAll` is the portable read (every POSIX target the
+        // ElfDynLib backend covers): the raw `std.os.linux.pread` it
+        // replaces would compile the Linux syscall ABI into a non-Linux
+        // binary if `needs_elf_fixup` were ever widened past Linux, the
+        // same silent-wrong-target failure GuardedImage's mprotect note
+        // names. It stops short at EOF, so a short total is the
+        // truncated-file refusal the raw loop returned. EINTR retries live
+        // inside std's read-all now, matching the old .INTR branch.
+        // A saturating sum would read at offset -1; an overflowing
+        // segment offset is a truncated image, so fail closed.
+        const at_sum = @addWithOverflow(offset, @as(u64, @intCast(got)));
+        if (at_sum[1] != 0) return error.ImageFixupFailed;
+        // A position at or past 2^63 is no file offset: the kernel answers
+        // EINVAL, which std treats as a programmer bug and panics on in
+        // Debug. Refuse it here as the truncated image it is.
+        if (at_sum[0] >= @as(u64, 1) << 63) return error.ImageFixupFailed;
+        const n = (fd orelse return error.ImageFixupFailed).readPositionalAll(
+            std.Io.Threaded.global_single_threaded.io(),
+            buf[got..],
+            at_sum[0],
+        ) catch |err| {
+            log("dynlib: applyElfFixups: cannot read the image at offset {d} ({any})\n", .{ at_sum[0], err });
+            return error.ImageFixupFailed;
+        };
+        if (n == 0) {
+            log("dynlib: applyElfFixups: image ends at offset {d} (truncated file)\n", .{got});
+            return error.ImageFixupFailed;
         }
+        got += n;
     }
 }
 
 fn applyElfFixups(lib: *std.DynLib, path: []const u8) !void {
     const path_z = try std.heap.page_allocator.dupeSentinel(u8, path, 0);
     defer std.heap.page_allocator.free(path_z);
-    const fd = std.posix.openat(std.posix.AT.FDCWD, path_z, .{ .ACCMODE = .RDONLY }, 0) catch return error.ImageFixupFailed;
-    defer _ = std.os.linux.close(fd);
-    try fixupImage(lib.inner.memory, .{ .fd = &fd, .readAt = readSegmentFromFd });
+    const fd = std.posix.openat(std.posix.AT.FDCWD, path_z, .{ .ACCMODE = .RDONLY }, 0) catch |err| {
+        log("dynlib: applyElfFixups: cannot open '{s}' for the fixup pass ({any})\n", .{ path, err });
+        return error.ImageFixupFailed;
+    };
+    const file: std.Io.File = .{ .handle = fd, .flags = .{ .nonblocking = false } };
+    defer file.close(std.Io.Threaded.global_single_threaded.io());
+    try fixupImage(lib.inner.memory, .{ .fd = &file, .readAt = readSegmentFromFd });
 }
 
 /// Repair a mapped ELF image in place: re-copy writable segments from their
@@ -128,9 +163,15 @@ fn applyElfFixups(lib: *std.DynLib, path: []const u8) !void {
 /// against the image before the pointer is formed.
 fn fixupImage(img: []align(@alignOf(std.elf.ElfN.Ehdr)) u8, seg: SegmentSource) !void {
     const base = @intFromPtr(img.ptr);
-    if (img.len < @sizeOf(std.elf.ElfN.Ehdr)) return error.ImageFixupFailed;
+    if (img.len < @sizeOf(std.elf.ElfN.Ehdr)) {
+        log("dynlib: fixupImage: mapped image is {d} bytes, shorter than an ELF header\n", .{img.len});
+        return error.ImageFixupFailed;
+    }
     const eh: *const std.elf.ElfN.Ehdr = @ptrCast(img.ptr);
-    if (!std.mem.eql(u8, &eh.ident.magic, std.elf.MAGIC)) return error.ImageFixupFailed;
+    if (!std.mem.eql(u8, &eh.ident.magic, std.elf.MAGIC)) {
+        log("dynlib: fixupImage: mapped image has no ELF magic; refusing the fixup pass\n", .{});
+        return error.ImageFixupFailed;
+    }
     // The walks cast the image to this host's ElfN structs, sound only for
     // this host's class and byte order. Another class has different field
     // offsets and another byte order swaps every multi-byte field; either,
@@ -138,26 +179,44 @@ fn fixupImage(img: []align(@alignOf(std.elf.ElfN.Ehdr)) u8, seg: SegmentSource) 
     // refused load. std's ElfDynLib mapper assumes the same, so such an image
     // never mapped successfully either: refuse it before any walk.
     const native_class: std.elf.CLASS = if (@sizeOf(usize) == 8) .@"64" else .@"32";
-    if (eh.ident.class != native_class) return error.ImageFixupFailed;
+    if (eh.ident.class != native_class) {
+        log("dynlib: fixupImage: ELF class {t} does not match this host ({t}); refusing\n", .{ eh.ident.class, native_class });
+        return error.ImageFixupFailed;
+    }
     const native_data: std.elf.DATA = switch (builtin.cpu.arch.endian()) {
         .little => .@"2LSB",
         .big => .@"2MSB",
     };
-    if (eh.ident.data != native_data) return error.ImageFixupFailed;
-    if (!programHeaderTableFits(eh, img.len)) return error.ImageFixupFailed;
+    if (eh.ident.data != native_data) {
+        log("dynlib: fixupImage: ELF byte order {t} does not match this host ({t}); refusing\n", .{ eh.ident.data, native_data });
+        return error.ImageFixupFailed;
+    }
+    if (!programHeaderTableFits(eh, img.len)) {
+        log("dynlib: fixupImage: program header table escapes the {d}-byte image; refusing\n", .{img.len});
+        return error.ImageFixupFailed;
+    }
 
     const phdrs: [*]align(1) const std.elf.ElfN.Phdr = @ptrFromInt(base + @as(usize, @intCast(eh.phoff)));
     var dynamic_vaddr: ?usize = null;
     for (phdrs[0..eh.phnum]) |ph| {
         switch (ph.type) {
             .LOAD => if (ph.flags.W) {
-                recopyWritableSegment(img, seg, ph) catch return error.ImageFixupFailed;
+                recopyWritableSegment(img, seg, ph) catch |err| {
+                    log("dynlib: fixupImage: cannot recopy writable segment at vaddr {d} ({any})\n", .{ ph.vaddr, err });
+                    return error.ImageFixupFailed;
+                };
             },
             .DYNAMIC => dynamic_vaddr = std.math.cast(usize, ph.vaddr) orelse return error.ImageFixupFailed,
             else => {},
         }
     }
 
+    // An arch with no named RELATIVE value cannot rebase a dynamic image:
+    // loading it half-repaired (writable segments recopied, pointers still at
+    // link-time addresses) crashes on first dereference instead of refusing
+    // the load. Refuse when a DYNAMIC segment needs the pass; an image with
+    // none has nothing to rebase and loads as std mapped it.
+    if (relative_reloc_type == null and dynamic_vaddr != null) return error.ImageFixupFailed;
     const rel_type = relative_reloc_type orelse return;
     const dyn_vaddr = dynamic_vaddr orelse return error.ImageFixupFailed;
     if (dyn_vaddr >= img.len) return error.ImageFixupFailed;
@@ -251,10 +310,9 @@ fn recopyWritableSegment(img: []u8, seg: SegmentSource, ph: std.elf.ElfN.Phdr) !
 const WindowsDynLib = struct {
     const windows = std.os.windows;
 
-    // LoadLibraryW, not LoadLibraryA: game directories routinely contain
-    // characters outside the process ANSI code page, which the A entry point
-    // turns into '?' and then fails to find.
-    extern "kernel32" fn LoadLibraryW(lpLibFileName: [*:0]const u16) callconv(.winapi) ?windows.HMODULE;
+    // LoadLibraryExW (the W entry point, not A: game directories routinely
+    // contain characters outside the process ANSI code page, which the A
+    // entry point turns into '?' and then fails to find).
     // The hardened load: dependencies resolve only in the system directory,
     // the application directory, and directories explicitly added with
     // AddDllDirectory, never the current directory or PATH. A plugin in a
@@ -271,7 +329,11 @@ const WindowsDynLib = struct {
     const load_library_search_user_dirs: u32 = 0x0000_0400;
     const load_library_search_system32: u32 = 0x0000_0800;
 
-    module: windows.HMODULE,
+    module: ?windows.HMODULE,
+    // Closed marker, mirroring StdDynLib's flag: HMODULE is a non-optional
+    // `*opaque` on x86-windows and admits no zero handle, so "closed" is
+    // null here.
+    closed: bool = false,
 
     /// Why the last Windows load failed, for a caller to log. Threadlocal
     /// because a load is; null on non-Windows.
@@ -289,7 +351,7 @@ const WindowsDynLib = struct {
         // toWide's NoSpaceLeft (over-long path) and InvalidUtf8 are not a
         // missing file, so they propagate as is, not renamed FileNotFound.
         const path_w = try wide.toWide(path, &buf);
-        // LoadLibraryW's null covers three causes the caller must tell apart:
+        // LoadLibraryExW's null covers three causes the caller must tell apart:
         // module absent, one of its imports absent (ERROR_MOD_NOT_FOUND with
         // the module on disk), or DllMain refused. Reporting all as
         // FileNotFound sends operators hunting a file that is there.
@@ -302,26 +364,37 @@ const WindowsDynLib = struct {
         // it only system32 and the application directory apply.
         var dir_buf: [std.fs.max_path_bytes]u16 = undefined;
         var cookie: ?*anyopaque = null;
-        if (GetFullPathNameW(path_w.ptr, @intCast(dir_buf.len), &dir_buf, null) > 0) {
-            // Keep through the final separator; the NUL-terminated slice
-            // from that separator is the filename, the prefix is the dir.
-            var sep: usize = 0;
-            for (dir_buf, 0..) |ch, idx| {
-                if (ch == 0) break;
-                if (ch == '\\' or ch == '/') sep = idx;
+        // A bare module name (`kernel32.dll`) is a search and adds no
+        // directory. A path is loaded by its absolute form: the restricted
+        // search never looks in cwd, so a relative plugin path (a game's
+        // `redist` directory) is not found as given.
+        var load_name: [*:0]const u16 = path_w.ptr;
+        if (std.mem.findAny(u16, path_w, &.{ '\\', '/' }) != null) {
+            const full_len = GetFullPathNameW(path_w.ptr, @intCast(dir_buf.len), &dir_buf, null);
+            if (full_len == 0) {
+                const err = windows.GetLastError();
+                last_load_error = .{ .win32 = @backingInt(err), .name = @tagName(err) };
+                return error.LoadLibraryFailed;
             }
-            if (sep > 0) {
-                const saved = dir_buf[sep];
-                dir_buf[sep] = 0;
-                cookie = AddDllDirectory(@ptrCast(&dir_buf));
-                dir_buf[sep] = saved;
-            }
+            // dir_buf outsizes the 32767-unit Windows path limit, so it always fits.
+            std.debug.assert(full_len < dir_buf.len);
+            // An absolute path always has a separator; before it is the plugin's directory.
+            const sep = std.mem.findLastAny(u16, dir_buf[0..full_len], &.{ '\\', '/' }).?;
+            const saved = dir_buf[sep];
+            dir_buf[sep] = 0;
+            cookie = AddDllDirectory(@ptrCast(&dir_buf));
+            dir_buf[sep] = saved;
+            load_name = @ptrCast(&dir_buf);
         }
         defer if (cookie) |c| {
             _ = RemoveDllDirectory(c);
         };
         const flags: u32 = load_library_search_system32 | load_library_search_application_dir | load_library_search_user_dirs;
-        const module = (LoadLibraryExW(path_w.ptr, null, flags) orelse LoadLibraryW(path_w.ptr)) orelse {
+        // No fallback to plain LoadLibraryW: its default search order (cwd,
+        // PATH) would let a plant next to the game or on PATH satisfy a
+        // dependency name the vetted plugin imports, discarding the
+        // AddDllDirectory restriction above. Fail closed instead.
+        const module = LoadLibraryExW(load_name, null, flags) orelse {
             const err = windows.GetLastError();
             last_load_error = .{ .win32 = @backingInt(err), .name = @tagName(err) };
             return error.LoadLibraryFailed;
@@ -331,17 +404,52 @@ const WindowsDynLib = struct {
     }
 
     pub fn close(self: *DynLib) void {
-        _ = FreeLibrary(self.module);
-        self.module = undefined;
+        // A repeat close frees an undefined handle: FreeLibrary fails on a
+        // bogus module, and the undefined value is itself UB to pass.
+        // HMODULE is non-optional, so the flag is the closed marker (as on
+        // StdDynLib), not a null/zero handle.
+        if (self.closed) return;
+        self.closed = true;
+        if (self.module) |module| _ = FreeLibrary(module);
     }
 
     pub fn lookup(self: *DynLib, comptime T: type, name: [:0]const u8) ?T {
-        const addr = GetProcAddress(self.module, name.ptr) orelse return null;
+        const addr = GetProcAddress(self.module orelse return null, name.ptr) orelse return null;
         return @as(T, @ptrCast(@alignCast(addr)));
     }
 };
 
 const testing = std.testing;
+
+test "closing a loaded library twice closes it once" {
+    // A repeat close must be a no-op: std's close undefines the handle, so
+    // the second close munmaps/dlcloses undefined memory. Open a library
+    // this test binary can actually load on every claimed target: on
+    // Windows kernel32.dll; on POSIX the mock plugin the test step
+    // installs for test_target (build.zig). Its dependency is this
+    // binary's own libc (libc.musl-* on a musl target, libc.so.6 on a
+    // glibc one), so naming the host C library by a fixed glibc soname
+    // skipped this test on the musl test target that `zig build test`
+    // uses on a glibc host instead of exercising the double-close. The
+    // mock plugin is dynamically linked against this binary's own libc,
+    // so the open follows the test target's ABI. An absent install (a
+    // filtered test binary run without the test step's install_mock
+    // dependency) still skips; a present library whose open fails is a
+    // real loader failure and must fail, not skip past the double-close.
+    const path = if (native_os == .windows) "kernel32.dll" else "zig-out" ++ [_]u8{std.fs.path.sep} ++ "bin" ++ [_]u8{std.fs.path.sep} ++ "plugins" ++ [_]u8{std.fs.path.sep} ++ "mock.asi";
+    if (native_os != .windows) {
+        std.Io.Dir.cwd().access(std.Io.Threaded.global_single_threaded.io(), path, .{}) catch return error.SkipZigTest;
+    }
+    var lib = try DynLib.open(path);
+    // The first close must record itself, or the repeat below re-enters
+    // std's close over the undefined handle (munmap/dlclose crash). On
+    // POSIX the flag is the observable; WindowsDynLib has no such field,
+    // so the repeats pin it there by surviving.
+    lib.close();
+    if (@hasField(@TypeOf(lib), "closed")) try std.testing.expect(lib.closed);
+    lib.close();
+    lib.close();
+}
 
 test "an ELF image of the other class or byte order is refused before any walk" {
     if (native_os != .linux) return error.SkipZigTest;
@@ -514,11 +622,37 @@ const GuardedImage = struct {
 
 /// Stands in for the file on disk: makes the segment copy visible in the image
 /// with no descriptor and no second mapping.
-fn fillSegment(_: ?*const std.posix.fd_t, _: u64, buf: []u8) anyerror!void {
+fn fillSegment(_: ?*const std.Io.File, _: u64, buf: []u8) anyerror!void {
     @memset(buf, 0xA5);
 }
 
 const mem_source = SegmentSource{ .fd = null, .readAt = fillSegment };
+
+test "a segment read past the file end or at an unrepresentable offset is refused" {
+    // POSIX only: `readPositionalAll` is the capability under test, and
+    // macOS is refused by build.zig before any test compiles there, so
+    // naming it here claimed a run no gate performs. The three ELF-walk
+    // tests above stay Linux-only: `fixupImage` is reachable only through
+    // the Linux `needs_elf_fixup` branch.
+    if (native_os == .windows or native_os == .uefi) return error.SkipZigTest;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = &tmp.dir;
+    {
+        var wf = try dir.createFile(io, "dynlib_segment.bin", .{ .truncate = true });
+        defer wf.close(io);
+        try wf.writeStreamingAll(io, "0123456789ABCDEF");
+    }
+    var file = try dir.openFile(io, "dynlib_segment.bin", .{});
+    defer file.close(io);
+    var buf: [6]u8 = undefined;
+    try readSegmentFromFd(&file, 4, &buf);
+    try testing.expectEqualSlices(u8, "456789", &buf);
+    try testing.expectError(error.ImageFixupFailed, readSegmentFromFd(&file, 12, &buf));
+    try testing.expectError(error.ImageFixupFailed, readSegmentFromFd(&file, std.math.maxInt(u64) - 1, &buf));
+    try testing.expectError(error.ImageFixupFailed, readSegmentFromFd(&file, @as(u64, 1) << 63, &buf));
+}
 
 /// Write a crafted image's dynamic section: `pairs` unrelated entries, a
 /// DT_RELA and a DT_RELASZ at slots `off` and `sz`, and a DT_NULL when the
@@ -651,7 +785,11 @@ test "fuzz: a crafted ELF image is refused or repaired inside its own bytes" {
         defer alloc.free(owned);
 
         // The whole point: a bad image must fail the load, never the process.
-        fixupImage(img, mem_source) catch {};
+        // Success or ImageFixupFailed are both acceptable outcomes here;
+        // any other error is a new failure mode the harness must name.
+        if (fixupImage(img, mem_source)) |_| {} else |err| {
+            try testing.expectEqual(error.ImageFixupFailed, err);
+        }
 
         // Nothing outside the owned bytes may have moved; nothing past the
         // image is mapped, so an escaped access faults above, not silently.
@@ -700,10 +838,14 @@ test "fuzz: a second pass over a crafted image settles where the first one did" 
         phdrs[1].vaddr = 512;
         writeDynamic(img, 512, 4, 0, rela_off, 2, rand.intRangeAtMost(usize, 0, 512));
 
-        fixupImage(img, mem_source) catch {};
+        if (fixupImage(img, mem_source)) |_| {} else |err| {
+            try testing.expectEqual(error.ImageFixupFailed, err);
+        }
         const settled = try alloc.dupe(u8, img);
         defer alloc.free(settled);
-        fixupImage(img, mem_source) catch {};
+        if (fixupImage(img, mem_source)) |_| {} else |err| {
+            try testing.expectEqual(error.ImageFixupFailed, err);
+        }
         try testing.expectEqualSlices(u8, settled, img);
     }
 }

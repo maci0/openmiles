@@ -33,6 +33,1577 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.14.38] - 2026-12-22
+
+### Fixed
+
+- Windows plugins at a relative path (a relative redist directory, or the
+  test suite's `zig-out\bin\plugins\mock.asi`) load again. The restricted
+  `LoadLibraryExW` search never looks in the current directory, so `open` now
+  loads the absolute path; a bare module name stays a search and no longer
+  adds the current directory as a DLL directory.
+- The unterminated-string test hands `AIL_set_redist_directory` a run sized to
+  the path limit. On Windows that limit exceeds the 64 KiB run it was given,
+  so the bounded scan reached the guard page.
+
+### Dependencies
+
+- uv 0.14.0, ruff 0.17.8, PyYAML 6.0.5.
+
+## [0.14.37] - 2026-12-15
+
+### Fixed
+
+- `RIB_type_string` on a `RIB_STRING` value copies the string, bounded,
+  into its result buffer instead of returning the caller's pointer, so an
+  unterminated string is no longer scanned past its allocation; it returns
+  an empty string and logs when no terminator is in reach. Plugin
+  interface names are scanned byte-wise to their bound instead of through
+  a full-bound slice (`9e7f6d5`).
+- `OPENMILES_DEBUG`, `OPENMILES_LOG_PATH` and `TMPDIR` are trimmed of
+  Unicode spaces (no-break space, em space and the other separators), not
+  only ASCII ones, so a padded export reads as its value (`c60ad15`,
+  recorded here after the `0.14.36` cut).
+- The gate scripts pass `ruff check` and `ruff format --check` again.
+
+### Dependencies
+
+- uv 0.13.15, ruff 0.17.7.
+
+## [0.14.36] - 2026-12-13
+
+### Changed
+
+- Note-on velocity in `AIL_send_channel_voice_message` now reads the
+  bit-identical `velocityGain` table (exported from `engine/midi.zig`
+  through `root.zig`) instead of dividing `@min(b2,127)/127.0` per call.
+  No behavior change: the table test in `engine/midi.zig` pins the
+  lookup bits to the division for every byte value.
+
+## [0.14.35] - 2026-12-13
+
+### Fixed
+
+- Re-anchor 81 stale `docs/THREAT_MODEL.md` references in
+  `src/engine/digital.zig` (shift +2 from `dc7bdcf`) with
+  `make update-threat-model`; all 1248 references now resolve.
+- Correct the agent rules in `AGENTS.md` and
+  `.github/copilot-instructions.md`: `make lint` runs
+  `scripts/check_threat_model_refs.py` and
+  `scripts/check_release_version.py` directly, not the
+  `check-threat-model` / `check-release-version` make targets; the
+  release-version gate also fails a tree with no git history (a
+  `git archive` export), not only a shallow clone; and a post-cut
+  change is cut by bumping `.version` in `build.zig.zon`, moving the
+  notes under `## [<next>] - <date>` with footer compare links, and
+  running `make update-sbom`, in the same commit.
+
+## [0.14.34] - 2026-12-13
+
+### Fixed
+
+- The `MDI_DEFAULT_BEND_RANGE` preference (slot 26 in 9.x, 8 pre-9.0) now
+  takes effect: a sequence load and a `setMsPosition` seek seed every
+  tsf channel's pitch range from it (`mdiDefaultBendRange` in
+  `src/root.zig`, clamped to the RPN 0 domain 0..127) instead of tsf's
+  hard-coded 2 semitones, and a reload drops the predecessor file's
+  RPN 0 range back to the preference the way it already resets the
+  bank-select shadow. The default 2 is unchanged; only a game that
+  sets the slot before loading (or seeking) now hears blends at the
+  range it asked for.
+- The Darwin-target refusal in `build.zig` now names every Darwin OS it
+  refuses (macOS, iOS, tvOS, watchOS, visionOS), matching the
+  `isDarwin()` check it guards, instead of reporting an iOS/tvOS/
+  watchOS/visionOS target as an untested macOS build.
+- The mixer source-points cast now states the bound that lets it fit
+  `usize` on 32-bit x86-windows (`bd9cc3b`, recorded here after the
+  `0.14.33` cut). No behaviour change.
+
+### Changed
+
+- Name division rounding and positive index guards (`dc7bdcf`, landed
+  after the `0.14.32` cut with no entry before the `0.14.33` cut) and
+  collapse copied fold, lookup, and fixture blocks (`dab0b30`):
+  `@divFloor` spellings, `idx < len` guards, `routedChannel`, and
+  `zeroWav16`. No behaviour change intended.
+
+## [0.14.33] - 2026-12-13
+
+### Fixed
+
+- `SOURCE_DATE_EPOCH` past 2107-12-31 (4354819198), which the release
+  packager refused as a zip stamp that wraps to 1980-2064, is now refused
+  at parse/entry time by `make`, `scripts/gate_common.py` gates, and
+  `scripts/check_all_versions.sh` too, with the same bound named; the
+  unset default (HEAD commit time, 0 for gate subprocesses) is unchanged.
+- A MIDI file with a zero header division (ticks per beat) is refused
+  instead of dividing by zero for milliseconds-per-tick, whose undefined
+  cast aborted sanitizer builds
+- A SoundFont whose pdta LIST declares a size under its type, or whose
+  chunks carry RIFF pad bytes tsf does not skip, is refused up front
+  instead of validated as a different image than tsf parses; tsf itself
+  now skips sample and instrument indexes past their tables instead of
+  reading heap past the allocation as sample bounds
+
+### Changed
+
+- The README configuration table now names the `OPENMILES_LOG_PATH`
+  refusals the code already applied: a device name (`NUL`, `CON`,
+  `/dev/null`) is refused instead of writing the log there, and an
+  existing symlink or non-regular file at the path is refused and leaves
+  logging console-only. `make check-config` pins both refusals in code
+  and README so either can no longer drift alone.
+
+## [0.14.32] - 2026-12-13
+
+### Fixed
+
+- `make test1 caller PCM` now runs the test whose name contains both words
+  instead of the first word only, and a successful `make test1` ends on the
+  test summary rather than a stray `Nothing to be done` line for the filter
+  word.
+
+### Changed
+
+- Move the elapsed counters (`getMsCount`/`getUsCount` and the 64-bit
+  forms, with `useVirtualClock`/`useRealClock` and the startup-time base)
+  from `src/root.zig` into the leaf `src/utils/clock.zig`, following the
+  `limits.zig`/`error_state.zig` pattern. `src/engine/miles_events.zig`
+  no longer imports the root hub (it needed only `getMsCount64`, for the
+  instance stamp the api/ expiry polls pass in); `src/root.zig` re-exports
+  every moved name under its public spelling. No behaviour change.
+
+## [0.14.31] - 2026-12-13
+
+### Fixed
+
+- 32-bit x86 targets (`x86-linux`, `x86-windows`) build again, for every
+  `-Dmss-version` (3, 4, 5, 6, 6.0, 6.1, 6.5, 6.6, 7, 8, 9): the
+  sequence volume-fade key used a 64-bit atomic that does not compile
+  without native 64-bit atomics, and a mixer source length assigned a
+  `u64` count to a `usize` field. `Sequence.volume_fade_key` moves to
+  the split-halves `AtomicU64.claim` seeklock, so a repeated faded
+  `AIL_set_sequence_volume` still arms only one fade, and
+  `AIL_process_digital_audio` casts the copied-points count to `usize`
+  (it is bounded by the source length). The Darwin refusal now covers every
+  Darwin OS (ios/tvos/watchos/visionos), not only macos.
+- Playback rates stay exact and frame conversions round to nearest:
+  the app-set rate is held as an integer (`target_rate`) instead of
+  an `f32`, which lost whole Hz above 2^24 (16777217 read back as
+  16777216, `maxInt(i32)` as 2^31), and the sequence cursor/length
+  and the instance start-offset conversions round instead of
+  truncating (1.9 ms at 44100 is 83.79 frames, 22073 samples is
+  500.5 ms). Recorded here, in the next version after the
+  `0.14.30` cut, for the change that landed before that cut with
+  no entry (`b63e4eb`).
+
+## [0.14.30] - 2026-12-13
+
+### Fixed
+
+- Ambient uv/pip cache, tool and install-target steering
+  (`UV_CACHE_DIR`, `UV_TOOL_DIR`, `PIP_CACHE_DIR`, `PIP_TARGET`,
+  `PIP_USER`) is now dropped for gate subprocesses and unexported by
+  `make`, beside the index steering already cleared, so a poisoned
+  cache cannot satisfy a hash-pinned install without a fetch.
+- POSIX `OPENMILES_DEBUG` and `OPENMILES_LOG_PATH` reads in
+  `init` (`src/utils/logger.zig`) now use the bounded terminator
+  search (`boundedCString` in `src/utils/limits.zig`, capped at
+  `max_echoed_debug_value` characters and `max_log_path_bytes`
+  respectively) instead of an unbounded `std.mem.span`: an
+  unterminated or oversized export no longer scans past the
+  environment block. Oversized values are refused the same way as
+  on Windows (an ignored-debug notice, or the `>= max_log_path_bytes`
+  refusal arm).
+- `cueLabel` (`src/api/v8.zig`) now returns a bounded slice ending at
+  the in-chunk NUL instead of a `[*:0]const u8` a later `mem.span`
+  rescanned: a lying RIFF length can no longer drive the
+  `AIL_WAV_marker_by_name` compare past the caller's buffer. The
+  by-index caller re-derives the sentinel pointer from that slice,
+  whose NUL is inside the chunk, so `AIL_WAV_marker_by_index` output
+  is unchanged.
+- Repeating `AIL_schedule_start_sample` with the mix time already armed
+  no longer restarts the sample or re-fires its start-of-buffer
+  callback; a different mix time still starts anew.
+
+## [0.14.29] - 2026-12-13
+
+### Fixed
+
+- Re-running `MilesStartupEventSystem`/`MilesAddEventSystem` helpers
+  (`installSystem`/`appendSystem`) and sample resumes is now safe:
+  installing an already-listed event system no longer splices it into
+  the list twice (a cycle hanging later walks and double-freeing at
+  shutdown), and concurrent `AIL_resume_sample`/`AIL_resume_3D_sample`
+  calls claim one start instead of each calling `ma_sound_start` on the
+  same voice.
+
+### Changed
+
+- `tickAllTimers`, `startAllTimers`/`stopAllTimers`/`releaseAllTimers`
+  and the `closeMidiDriver` sequence walk and the timer and sequence
+  registry snapshots copy into fixed-size stack buffers (the registries
+  are capped at `max_registered_timers` and `max_tracked_sequences`)
+  instead of allocating per call, so no allocation-failure early-out
+  or stop-under-lock fallback remains on those paths. Output unchanged.
+
+## [0.14.28] - 2026-12-13
+
+### Fixed
+
+- Cut in `9af8b10` for the event-system install and sample-resume
+  repeat safety above, previously recorded here.
+
+## [0.14.27] - 2026-12-13
+
+### Fixed
+
+- Whole-file reads now name a failed re-stat separately from a size
+  change (`sameLengthAfterRead` in `src/utils/limits.zig` returns
+  `error.StatFailed`): `Sample.loadFromFile`, `readWholeFile` and
+  `ailFileRead` (behind `AIL_file_read`) log "cannot re-stat" for the
+  former and "changed size" for the latter. Both still refuse the image.
+  ELF fixup failures in `src/utils/dynlib.zig` now log the cause (open,
+  read, magic, class, byte order, header table, segment recopy) instead
+  of one generic line.
+
+- RIB interface lookups log a failed name fold instead of reading it as
+  a miss: `Interface.tokenFor`/`tokenForType` in `src/rib/provider.zig`
+  log the lookup name and the fold error when a name past the 128-byte
+  stack scratch cannot be folded (out of memory), so a registered entry
+  is distinguishable from an absent one in the log.
+- An unterminated C-string field in an event step now logs why the step
+  is refused: `EventConstruct.fieldCStr` routes the refusal through
+  `markFailed`, so `close()` still refuses the truncated build and the
+  log names the cause instead of dropping the step silently.
+
+### Changed
+
+- `tickAllTimers` copies the timer registry into a fixed stack buffer
+  instead of allocating a snapshot per call. Output unchanged.
+- `ailFileRead` uses one re-stat outcome for the caller-buffer and
+  owned-buffer cases. Output unchanged. The dead `openmiles.atomic64`
+  re-export is gone; `src/utils/atomic64.zig` stays for its direct
+  importers.
+
+## [0.14.26] - 2026-12-13
+
+### Fixed
+
+- `SBOM.cdx.json`: vendored and bundled headers now key to their
+  upstream repositories (`pkg:github/...`), and the unversioned
+  `c89atomic` section no longer claims a fabricated `@unknown` release.
+  `deps/README.md` records the SFZero credit in `tsf.h`'s banner.
+- Attribute-name entry points (`AIL_filter_attribute`,
+  `AIL_set_filter_attribute`, the stream/v7/stage/DLS/3D forms, and
+  `AIL_find_filter`) read the game-supplied name with the bounded
+  terminator search (`boundedCString` in `src/utils/limits.zig`, capped at
+  64 KiB) instead of an unbounded `std.mem.span`: an unterminated name
+  used to scan past the caller's buffer and now reads as an unknown
+  attribute (0 / no-op / not found).
+- Serialize `MidiDriver` soundfont loads and unloads under
+  `soundfont_mutex`: a concurrent repeat load of the same file or image no
+  longer passes the already-loaded check twice and installs a second bank
+  (closing the handle the game holds and resetting the reference count),
+  and a racing unload/load cannot interleave between the check and the
+  swap. `AIL_DLS_get_info` reads the recorded size through the same lock.
+- `AIL_process_digital_audio` copies/decodes only the source prefix the
+  output can reach, not each whole source. Output bytes unchanged.
+- A lying IMA ADPCM `fact` sample count no longer sizes allocations or
+  reports: `wavInfoBounded` clamps it to what the blocks present can
+  decode, `wrapAdpcmInWav` refuses a total the blocks cannot hold, and
+  `AIL_decompress_ADPCM` never zero-extends past the decoded frames.
+- A repeated `AIL_start_sample` from two threads at once claimed one play
+  per thread, rewinding the voice and firing SOB twice; the start claim
+  is now one compare-exchange, so concurrent duplicates start once.
+- Threat model now records the post-0.14.24 controls it had not named:
+  IMA `fact` count clamped/refused to the block-derived extent, mixer
+  copy/decode bounded to the reached prefix, attribute names read through
+  a bounded terminator search, typed MIDI measured/unmeasurable size, and
+  the packager/gate steering hardening (`pe_read`, `deterministic_env`
+  refusal, workflow `GIT_*` clearing). Anchors re-resolved after the
+  intervening source drift.
+
+## [0.14.25] - 2026-12-13
+
+### Fixed
+
+- Caller C strings no longer scan unbounded: every entry point that read a
+  filename, event/sound/bank name, label query, or attribute name with
+  `std.mem.span` now uses a bounded terminator search (`boundedCString`
+  in `src/utils/limits.zig`, capped at `std.fs.max_path_bytes` for paths
+  and 64 KiB for identity strings). An unterminated or over-long string
+  refuses with the entry point's failure value instead of faulting or
+  leaking past the caller's allocation, and the several log lines that
+  formatted the raw pointer read the bounded slice. Game-supplied names
+  now match the bound plugin-supplied names already had.
+
+## [0.14.24] - 2026-12-13
+
+### Fixed
+
+- Threat-model `path:line anchor` references into `src/main_test.zig` and
+  `src/utils/dynlib.zig` drifted by the lock/dynlib/skip-gate test
+  tightening and now resolve again (`make update-threat-model`), so
+  `make check-threat-model` no longer fails its nine stale anchors,
+  naming the concurrent `setAutoUpdate`, guard-page WAV-hint, and
+  dynlib double-close tests at their current lines.
+- ASI stream attributes now fold like every other name registry
+  (case-folded plus NFC): `output bits` answers the same as
+  `OUTPUT BITS` instead of a silent 0.
+- A raw `zig build` now refuses a set-but-invalid `SOURCE_DATE_EPOCH`
+  (empty or non-integer), as the Makefile, `gate_common.py`,
+  `package_release.sh`, and `check_all_versions.sh` already did: the
+  bundled clang honours a valid epoch for `__DATE__`/`__TIME__` and
+  silently ignores an invalid one (verified: both built green), so a
+  misconfigured stamp fell back to the host clock unnamed. Shipped
+  Markdown (`*.md`) is now pinned `eol=lf` in `.gitattributes` beside
+  the SBOM: it rides the release zip and the `zig fetch` package
+  verbatim, and a CRLF checkout (`core.autocrlf=true`) changed those
+  bytes for identical sources.
+- The release-version gate was red on a clean tree: `## [0.14.23]` was
+  cut in `3dc404b`, but consumer-facing commit `f45d70f` (the
+  `RIB_DATA_SUBTYPE` closed set in `src/api/rib.zig`,
+  `src/rib/provider.zig`, and `src/root.zig`) landed after
+  `## [0.14.22]` was cut in `c19d76f` with no CHANGELOG.md entry at or
+  after it before the `0.14.23` cut, so the pre-cut check reports the
+  section outrun by the code it claims to describe. This section
+  records it in the next version instead of extending the cut
+  section, and bumps `.version` past `0.14.23` in the same change,
+  with the `TEST_VERSION` fallback and the SBOM regenerated to match
+  (`build.zig.zon`, `tests/test_utils.h`, `SBOM.cdx.json`), as the
+  Release process above prescribes. The change records the
+  `RIB_DATA_SUBTYPE` naming (`f45d70f`), and the contributor-path
+  fixes below. No runtime behaviour change in the `RIB_DATA_SUBTYPE`
+  naming: the six subtypes keep their backing values and
+  `RIB_type_string` formats them as before.
+- CONTRIBUTING.md's Setup now carries a verified Zig install snippet
+  beside the uv/shellcheck ones, so a fresh clone has one runnable
+  route to the pinned compiler instead of hand-assembling the
+  tarball URL and digest from the setup table and the Makefile.
+- `make test1 <filter>` runs one filtered test with the filter as a
+  positional argument, so a single-test loop needs no `FILTER=`
+  variable spelling and covers `test`, `test-shipped`, and
+  `test-baseline` through one name.
+
+- Fix `make lint` failures: wrap the two 131-character workflow lines
+  (`ci.yml`/`release.yml` `GIT_CONFIG_*`/`GIT_TRACE*` unset loops, now
+  failing closed with `|| exit 1`) under yamllint's 120 limit, drop the
+  `|| return 1` `pe_read` calls in `scripts/package_release.sh` that
+  disabled errexit for `require_i386_pe` (SC2310; each read now rejects
+  on width/value), capture `zip -v`/`objdump --version` before `head`
+  so `pipefail` cannot SIGPIPE the version pins, clean the repeat
+  archive on every exit in `release.yml`, and clear the seven ruff
+  findings (extracted trap/judge helpers in `check_build_modes.py`,
+  `list.extend` in `check_test_skips.py`, scoped ignores and a
+  non-`token` loop name in the gate helpers).
+
+### Changed
+
+- `RIB_type_string` now switches on the named closed set
+  `RIB_DATA_SUBTYPE` (`RIB_DEC`/`RIB_HEX`/`RIB_FLOAT`/`RIB_PERCENT`/
+  `RIB_BOOL`/`RIB_STRING`, exported from `src/root.zig`) instead of
+  bare subtype literals; any other word still takes the decimal arm,
+  so no export or formatting behaviour changes.
+- Extract the error buffers (`setLastError`/`setFileError` and friends) and
+  the VFS whole-file reader (`readWholeFile`, `setFileCallbacks`) from
+  `src/root.zig` into the leaf modules `src/utils/error_state.zig` and
+  `src/utils/file_io.zig`, following the `limits.zig`/`clock.zig` pattern.
+  `src/engine/asi.zig` no longer imports the root hub, and
+  `src/engine/miles_events.zig` reaches the error setters by leaf path
+  (its `getMsCount64` hub import stays: the expiry base is root's).
+  `root.zig` re-exports every moved name under its public spelling;
+  `last_error_buf`/`last_file_error_buf` are now pointer aliases to the
+  leaf buffers (the `clock`/`global_allocator` pattern), so test reads
+  take the alias directly instead of `&openmiles.last_error_buf`.
+- Register `src/utils/error_state.zig` and `src/utils/file_io.zig` in
+  `src/engine_test_root.zig` so their tests are collected.
+
+## [0.14.23] - 2026-12-13
+
+### Fixed
+
+- Ambient `ZIPOPT`/`ZIP` Info-ZIP steering now rides the canonical
+  ambient set held to one list across `build.zig`, `Makefile`,
+  `gate_common.py`, `package_release.sh`, and `check_all_versions.sh`:
+  `ZIPOPT=-0` changed archive compression (verified: steered bytes
+  differ) and `ZIP` names the archive path, so a raw `zig build` refuses
+  both, `make` unexports them, and gate subprocesses drop them, as the
+  packager already unset them locally. `make check-install-set` now
+  reads back the installed test mock plugin's ELF hardening
+  (`bin/plugins/mock.asi`: `GNU_RELRO`, `BIND_NOW`, non-executable
+  `GNU_STACK`, no `TEXTREL`) beside the shipped library's, so a bump
+  dropping its stated RELRO flags fails the gate instead of shipping a
+  partial-RELRO test plugin unnoticed.
+- `Sample3D.deinit` no longer carries a second, unreachable
+  `auto_update_count` decrement after `leaveAutoListLocked` already
+  released the count: the trailing branch keyed on `auto_update`, which
+  `deinit` clears before that call, so it could only be dead or a
+  double-decrement.
+- Both `mallocPcmWavOut` twins (`src/api/digital.zig`,
+  `src/api/rib.zig`) now refuse a payload past the file-load ceiling or
+  `u32` before `payload_len + 44`, instead of wrapping the total into an
+  undersized `malloc` or truncating the reported output size, as the
+  `AIL_decompress_ASI` call site already did.
+
+## [0.14.22] - 2026-12-13
+
+### Fixed
+
+- `zig fetch` of a local tree no longer carries
+  `scripts/__pycache__/*.pyc` in the fetched package:
+  `build.zig.zon's` `.paths` lists `scripts/` file by file instead of
+  as a directory, so bytecode a direct `python3 scripts/<gate>.py` run
+  writes (only `make` runs pin `PYTHONDONTWRITEBYTECODE`) cannot ride
+  along and change the package hash for identical sources.
+  `make check-pins` now holds the list to the directory both ways. A
+  direct `scripts/check_all_versions.sh` run also refuses a
+  set-but-invalid `SOURCE_DATE_EPOCH`, as the Makefile and the release
+  packager already did.
+- A repeated faded `AIL_set_sequence_tempo` or `AIL_set_sequence_volume`
+  no longer rebases or re-arms the running fade; a duplicate of the same
+  request keeps the transition in progress.
+- A padded `OPENMILES_LOG_PATH` (`" /tmp/om.log "`) is now trimmed before
+  use, as `OPENMILES_DEBUG` and `TMPDIR` already trim theirs, instead of
+  naming a file carrying the launcher's spaces; the length limit applies
+  to the trimmed path.
+- Ambient `GIT_CONFIG_*`/`GIT_TRACE*` environment no longer reaches any
+  gate `git`: injected config (`core.fsmonitor` runs on `git status`)
+  and trace-to-file redirection are dropped by `make`, the gate
+  subprocess environment, and both shell rebuild paths, as the
+  git-location variables already were. The Windows `OutputDebugString`
+  log sink is capped at the file log's cap instead of running uncapped.
+
+- The release-version gate was red on a clean tree: `## [0.14.21]` was
+  cut in `75d34d8`, folding consumer-facing commits `2b73d65`,
+  `360cb4f`, `621568a`, and `e30dd46` into its new section with no
+  CHANGELOG.md entry at or after them before the cut, so the pre-cut
+  check reports the section outrun by the code it claims to describe
+  (`2b73d65` had landed after `## [0.14.20]` was cut in `4f20932`).
+  Consumer-facing commits `b6f26ef`, `c657a16`, and `928bb2b` then
+  landed after the cut and were folded into the frozen `0.14.21`
+  section, and consumer-facing commit `39ce49b` likewise landed after
+  the cut with no later CHANGELOG.md entry, so the post-cut check
+  reports that section outrun too. This section records them in the
+  next version instead of extending the cut section, and bumps
+  `.version` past `0.14.21` in the same change, with the
+  `TEST_VERSION` fallback and the SBOM regenerated to match
+  (`build.zig.zon`, `tests/test_utils.h`, `SBOM.cdx.json`), as the
+  Release process above prescribes. The changes recorded are the MIDI
+  velocity clamp and filter `Order` rounding (`b6f26ef`), the
+  digital-driver re-open ceiling (`c657a16`), and the sanitizer/linker
+  hardening (`928bb2b`). This entry also records the SF2 validator
+  bound (`1ad462b`), a consumer-facing commit in `src/engine/midi.zig`
+  that landed after the cut with no CHANGELOG.md entry at or after it,
+  the gate-index scrub (`f9a1aaf`, `scripts/gate_common.py`), the
+  Zig-download verification and `c89atomic` SBOM inventory (`a3e65f3`,
+  below), and the WAV chunk-walk alignment (`39ce49b`, below).
+
+- The SF2 validator now bounds each region's summed address offsets
+  the way tsf sums them (preset generators merged over instrument
+  generators, coarse forms shifted by 15), refuses a zero-record
+  table and a terminal instrument/sample operand tsf would read past,
+  and refuses an empty extent whose summed end is zero (`1ad462b`).
+  A malformed SF2 whose preset and instrument offsets each fit alone
+  but together wrapped the start below zero previously reached tsf
+  unchecked; it is now refused at load.
+- A gate run directly no longer inherits ambient package-index
+  steering (`UV_INDEX*`, `PIP_INDEX_URL`, and siblings) into its
+  subprocesses: `deterministic_env` in `scripts/gate_common.py` drops
+  the index set beside the C/tar/git steering sets, and
+  `make check-pins` holds it there (`f9a1aaf`). No runtime behaviour
+  change.
+- The CONTRIBUTING Zig install row now names the pinned tarball and
+  its `sha256sum -c` verification against the Makefile pins, as CI
+  does, and the SBOM inventories the `c89atomic` section bundled in
+  `deps/miniaudio.h` (unversioned, under the parent digest) beside
+  the `dr_*` decoders (`a3e65f3`). No runtime behaviour change.
+- A zero-size WAV chunk now advances by its header alone in both
+  chunk walks (`39ce49b`), so `fmt ` and `data` searches reach the
+  chunks past it instead of stopping.
+
+- MIDI note-on velocity bytes above 127 scaled past unity gain (255 gave
+  2.0); the velocity table and the raw MIDI path now clamp at 127.
+- The filter `Order` attribute truncated its float value (2.9 gave order
+  2); it now rounds to the nearest order.
+- Re-opening the digital driver has a ceiling (`max_digital_driver_refs`):
+  an open-without-close retry loop grew `DigitalDriver.refs` without
+  bound and wrapped it to 0, where the next close freed a device still
+  logically open. Past the ceiling the re-open returns null and leaves
+  the count unchanged.
+- Sanitizer steering via an ambient `UBSAN_OPTIONS`/`ASAN_OPTIONS` can no
+  longer soften the `make sanitize` verdict: the Makefile pins
+  `halt_on_error=1` for both runtimes, and a raw
+  `zig build test -Dsanitize` refuses any other value, so a finding
+  cannot print and pass. Test and harness executables now state
+  `link_z_notext`/`linker_dynamicbase` like the shipped library, so a Zig
+  default flip cannot silently drop text read-only/ASLR there either.
+  No runtime behaviour change.
+
+## [0.14.21] - 2026-12-13
+
+### Fixed
+
+- `AIL_set_error` copies at most the stored error-string length, so a
+  null-terminated error string cannot run the copy past the global buffer;
+  the bounds test is deterministic (`2b73d65`, `ff7198a`).
+- A log path naming a device through an NTFS stream spelling (`"CON:stream"`)
+  is refused as a device, its stem ending at `:` as at `.` (`360cb4f`).
+- Active-sample polling, filter detach, and ended-token unmark each scan
+  once instead of rescanning or shifting the list tail (`621568a`).
+- `readWholeFile` logs the underlying open cause before narrowing it to
+  `FileOpenFailed` (`e30dd46`).
+
+## [0.14.20] - 2026-12-13
+
+### Fixed
+
+- The release-version gate was red on a clean tree: `## [0.14.19]` was
+  cut in `9cbdd9a`, and consumer-facing commit `1a2d96e` landed after
+  it with no later CHANGELOG.md entry, so the post-cut check reports
+  the section outrun by the code it claims to describe. This section
+  records that commit in the next version instead of extending the
+  cut section, and bumps `.version` past `0.14.19` in the same change,
+  with the `TEST_VERSION` fallback and the SBOM regenerated to match
+  (`build.zig.zon`, `tests/test_utils.h`, `SBOM.cdx.json`), as the
+  Release process above prescribes. This change also lands the
+  security-review fixes recorded under `## [0.14.17]` below.
+
+- The release packager's PE check now reads fields with `dd` + `od`
+  (`scripts/package_release.sh`): `od -j`/`-N` are GNU-only, so a BSD/macOS
+  host failed the check despite its `shasum`/`touch -t` fallbacks. A POSIX
+  `TMPDIR` unset now defaults to `/tmp` instead of the game directory
+  (`src/api/rib.zig`), matching `P_tmpdir`; a set-but-invalid `TMPDIR` is
+  still reported and refused.
+
+## [0.14.19] - 2026-12-12
+
+### Fixed
+
+- Path identity compares no longer allocate per compare: `pathEql` unifies
+  separators in stack scratch on the short-path branch, and
+  `eqlNormalized` folds into stack scratch like `eqlFolded`, both falling
+  through to the owned heap fold past the scratch with the same result.
+  No caller-visible behaviour change.
+- The release-version gate was red on a clean tree: `## [0.14.18]` was
+  cut in `6ef4f98`, and consumer-facing commit `b387762` landed after
+  the `## [0.14.17]` cut in `f27ef16` with no CHANGELOG.md entry at or
+  after it before the `0.14.18` cut, so the pre-cut check reports the
+  section outrun by the code it claims to describe. This section records
+  that commit in the next version instead of extending the cut section,
+  and bumps `.version` past `0.14.18` in the same change, with the
+  `TEST_VERSION` fallback and the SBOM regenerated to match
+  (`build.zig.zon`, `tests/test_utils.h`, `SBOM.cdx.json`), as the
+  Release process above prescribes. The change recorded is: a size-only
+  decompress query no longer leaks the decoded WAV (`b387762`).
+
+## [0.14.18] - 2026-12-12
+
+### Fixed
+
+- A padded `OPENMILES_LOG_PATH` naming a device (`" NUL"`, `"NUL "`,
+  `"\t/dev/null"`) is now refused as a device instead of being installed
+  as a log file: the device check reads the trimmed value, as
+  `OPENMILES_DEBUG` and `TMPDIR` already trim their exports. Padding on a
+  regular path is still kept. A gate subprocess no longer inherits
+  `make`'s exported `FILTER`, so a direct gate run and a `make`-driven
+  run drop the same ambient variables.
+
+## [0.14.17] - 2026-12-12
+
+### Fixed
+
+- The offline mixer 8-bit destination forms now compute the floor codes
+  by arithmetic shift instead of division (`afca343`, `src/api/digital.zig`):
+  stereo writes `(v >> 8) + 128` per channel and mono writes it for the
+  averaged frame, the same codes `@divFloor(v, 256) + 128` wrote. No
+  caller-visible behaviour change; recorded here because `afca343`
+  landed after the `## [0.14.16]` cut in `1975617` with no entry in
+  `0.14.16`. This section also records the post-cut docs/test commits
+  on this branch (`8088b56`, `c43ad97`, `2e1eeca`) and bumps `.version`
+  past `0.14.16` in the same change, with the `TEST_VERSION` fallback
+  and the SBOM regenerated to match (`build.zig.zon`,
+  `tests/test_utils.h`, `SBOM.cdx.json`), as the Release process above
+  prescribes.
+
+- Whole-file writes and creates through an absolute path now take the
+  same routes as their siblings: `createFile` retries the on-disk
+  spelling on an absolute path as it already did on a relative one, and
+  `writeWholeFile` renames through the absolute route instead of
+  joining a rooted destination onto the current-directory handle. On
+  Windows an absolute game path (`C:\Juegos\x.wav`) written at a
+  differently-cased directory failed where the same relative spelling
+  succeeded.
+- `AIL_load_sample_buffer` no longer clamps an oversized whole-image length
+  to `maxInt(i32)` before slicing the caller's buffer; a length past the
+  256 MiB load bound refuses with -1, like the streaming path.
+- The vendored TinySoundFont and TinyMidiLoader parsers refuse a
+  file-controlled count whose byte size overflows `size_t` (reachable on
+  32-bit builds) instead of allocating undersized, and an SF2 with an empty
+  `phdr` table refuses the load instead of a negative preset count.
+
+## [0.14.16] - 2026-12-12
+
+### Fixed
+
+- Ambient tar steering (`TAR_OPTIONS`, `GZIP`, `XZ_DEFAULTS`, `XZ_OPT`)
+  is now held to the same five-copy drift check as the C-steering set:
+  `AMBIENT_STEERING` in `scripts/check_toolchain_pins.py` names it, the
+  Makefile carries it on the one `unexport` line, `gate_common.py` drops
+  it for gate subprocesses, `build.zig` refuses it on a raw `zig build`,
+  and both shell rebuild paths unset it (`package_release.sh` already
+  did; `check_all_versions.sh` now does on a direct run, not only under
+  `make`). A tar variable added to one copy only fails `make check-pins`
+  instead of silently steering one path's extraction.
+- `AIL_ftoa` returned an empty string for finite values whose decimal
+  expansion exceeds 32 bytes (`floatMax(f32)` needs 39, the smallest
+  subnormal 47): it now retries in scientific form, as the SDK's `%g`
+  emits for such magnitudes, before reporting the buffer too small.
+- Orphaned samples at driver close release their reverb/low-pass nodes
+  and streaming source; `persistClear` frees its backing array.
+- A reused sequence handle and a seek backward no longer report the
+  predecessor's bank/controller state; `AIL_set_error` copies its
+  message scalar-wise without reading past the stored length.
+- The release-version gate was red on a clean tree: `## [0.14.15]` was
+  cut in `eaf8ef2`, and consumer-facing commit `390083f` (comment-only
+  wording in `src/engine/audio_detect.zig` plus the `src/fuzz_test.zig`
+  suite header, and a plugin-scan correction in `docs/MSS_PLUGINS.md`)
+  landed after the `## [0.14.14]` cut in `06aa881` with no CHANGELOG.md
+  entry at or after it before the `0.14.15` cut, so the pre-cut check
+  reports the section outrun by the code it claims to describe. This
+  section records that commit in the next version instead of extending
+  the cut section, and bumps `.version` past `0.14.15` in the same
+  change, with the `TEST_VERSION` fallback and the SBOM regenerated to
+  match (`build.zig.zon`, `tests/test_utils.h`, `SBOM.cdx.json`), as the
+  Release process above prescribes. No behaviour change: the engine and
+  test edits are comment wording only.
+
+## [0.14.15] - 2026-12-12
+
+### Breaking
+
+- Zig API only (no exported C symbol changes; `make check-header` and
+  `make check-versions` still pass): `openmiles.miles_events.matchFilter`
+  was removed in `a016609`; it was `pub` at `v0.12.0` with no replacement
+  under that spelling. C and DLL consumers are unaffected. Migrate:
+  `matchFilter(inst, labels, filter)`, where `labels` was a
+  null-terminated query or null, becomes
+  `matchFilterSpan(inst, query, filter)`, where `query` is the spanned
+  slice (`std.mem.span(labels)`), or `""` for null/empty (all). This break
+  shipped in `a016609` after the `## [0.14.11]` cut with no entry in
+  `0.14.12`/`0.14.13`/`0.14.14`; while `0.x`, a minor or patch bump may
+  carry a break, and it is named here rather than inferred from the digit
+  (see Release process).
+
+### Fixed
+
+- The offline mixer 8-bit destination forms now write the floor-shifted
+  codes directly instead of through the removed `writeSample` helper
+  (`607eed9`, `src/api/digital.zig`): stereo format 2 writes
+  `divFloor(v,256)+128` per channel and mono format 0 writes it for the
+  averaged frame, the same codes the branch it replaced wrote per sample.
+  No caller-visible behaviour change; recorded here because `607eed9`
+  landed after the `## [0.14.11]` cut with no entry in
+  `0.14.12`/`0.14.13`/`0.14.14`.
+
+## [0.14.14] - 2026-12-12
+
+### Breaking
+
+- Zig API only (no exported C symbol changes; `make check-header` and
+  `make check-versions` still pass): `openmiles.ensureStartupTime` was
+  de-published in `9d68c01` (now a private `fn` in `src/root.zig`); it was
+  `pub` at `v0.12.0` with no replacement under that spelling. C and DLL
+  consumers are unaffected. Migrate: startup time is established by
+  `openmiles.startup()` and the clock entry points, which call it
+  internally; drop external `ensureStartupTime()` calls. This break is
+  recorded here rather than inferred from the patch digit (see Release
+  process: while `0.x`, a minor or patch bump may carry a break, and it
+  is named in **Breaking** with a migration).
+- `Sample3D.resumePlayback` (and the C `AIL_resume_3D_sample` over it) no
+  longer requires the paused flag: it starts a paused, stopped, fresh or
+  done 3D sample (any state with `is_started` clear, as 2D
+  `Sample.resumePlayback` does), where the pre-`f5253bd` body started
+  only a paused one. A caller that relied on resume being a no-op for a
+  stopped or done 3D sample now restarts it in place (`ma_sound_start`,
+  no rewind; use `AIL_start_3D_sample` / `Sample3D.start` to rewind).
+  The paired stop change is internal to the C surface:
+  `AIL_stop_3D_sample` now calls `Sample3D.stop` instead of
+  `Sample3D.pause`, but there is no exported `AIL_pause_3D_sample`, 3D
+  paused and stopped both report `SMP_STOPPED`, and resume continued in
+  place under both, so a C caller's status query and continue-after-stop
+  are unchanged; the only C-visible difference is above, that
+  `AIL_resume_3D_sample` also starts a done/fresh 3D sample, exactly as
+  `AIL_resume_sample` starts a done/fresh 2D one. Migration: guard a
+  resume you mean as pause-only with a status check, or (Zig) call
+  `Sample3D.pause` directly (commit `f5253bd`).
+
+### Fixed
+
+- The release-version gate was red on a clean tree: `## [0.14.13]` was cut
+  in `3f6fe2e`, and consumer-facing commits `f5253bd` (`AIL_stop_3D_sample`
+  stop + bank-asset cursor), `879074c` (dead parameters dropped, duplicated
+  walks collapsed) and `69f8f25` (hot-path copies) landed after that cut
+  and were folded into the `0.14.13` section, so the section was outrun by
+  the code it claims to describe. This section records them in the next
+  version instead of extending the cut section, and bumps `.version` past
+  `0.14.13` in the same change, with the `TEST_VERSION` fallback and the
+  SBOM regenerated to match (`build.zig.zon`, `tests/test_utils.h`,
+  `SBOM.cdx.json`), as the Release process above prescribes. The changes
+  recorded are:
+  - `AIL_stop_3D_sample` stops instead of pausing (see **Breaking** above);
+    the bank asset enumerators also clear the walk cursor on exhaustion,
+    as the filter property walk already did (`f5253bd`).
+  - Internal refactors with no caller-visible behaviour change: dead
+    parameters dropped and duplicated walks collapsed (`879074c`).
+  - Hot-path copies no longer re-scan per sample: the little-endian PCM
+    copy is one memcpy on native-endian targets (byte-wise fold kept
+    unaligned-safe), the capture ring trim is one overlapping memmove,
+    the XMIDI conversion fills its exactly sized SMF by offset instead of
+    nine checked appends out of a second allocation, the ended-token
+    ledger drops its head with one memmove, and `AIL_stricmp` folds short
+    names into stack scratch instead of two page-allocator folds per
+    compare (`69f8f25`).
+- The documented native `zig build` now selects `ReleaseFast`, matching
+  `make build`, instead of installing a Debug library into `zig-out/`.
+- `check_build_modes` now judges a step timed by an EXIT trap whose
+  label names another step (or no step), a `$ZIG`-spelled build, and a
+  Python argv list whose zig element is a variable or `checked_zig()`
+  call, instead of reading each as no shipped-mode command.
+- The toolchain-pin gate now scopes shellcheck's (and the documented
+  setup downloads') hash check to its own tarball, so deleting that check
+  fails lint instead of passing on the Zig download's earlier check.
+- 3D sample/provider attribute dispatch, `AIL_find_filter`, the low-pass
+  filter's `Cutoff`/`Order` attributes, and the DLS filter preference axes
+  now compare names by the tree's identity fold (Unicode case folding plus
+  NFC) like bank/event and RIB names, instead of exact bytes or ASCII-only
+  case, so a differently cased or decomposed spelling of an enumerated name
+  drives the same attribute instead of silently no-oping.
+- Offline-mixer source omissions are now reported: a 16-bit source that
+  cannot be copied (and a lying-length ADPCM source) logs, sets
+  `AIL_last_error` naming the source, and group-match collection failures
+  log the cause, instead of the omitted source reading as silence from a
+  mix that still reports success.
+- `make lint`'s Python, YAML, threat-model and test-skip gates pass again:
+  the 21 ruff findings left by the gate-script refactors are fixed or
+  named-suppressed (docstring moods, `D301`, `SIM105`, `FURB156`, `F841`,
+  `PERF401`, plus named `C901`/`PLR0911`/`PLR0912`/`PLR0914`/`PLR0915`/
+  `PERF203` where the functions stay as they are), the workflow echo at
+  `ci.yml:534` wraps under the 120-character yamllint cap (same output),
+  the threat-model anchors re-resolve after the `v8.zig`/`digital.zig`/
+  `v7.zig` shifts, and `print_test_skips.sh` names the `openFile` symlink
+  skip. No behaviour change beyond the one `check_workflow_shell.py`
+  reformat `ruff format` already wanted at HEAD.
+- Sound-instance and Redbook status are now closed enums matching their
+  `mss.h` codes: `MilesSoundStatus` (pending/playing/complete) replaces the
+  bare bitmask word on a tracked instance, and the Redbook error variant joins
+  stopped/playing/paused so `REDBOOK_ERROR` is an enum variant like
+  `SMP_*`/`SEQ_*`. No caller-visible value changed; the `STATUS_*` mask
+  constants and `redbook_status_error` keep their spellings.
+
+## [0.14.13] - 2026-12-12
+
+### Fixed
+
+- `AIL_quick_startup` now reports a driver that did not open: the digital
+  and MIDI arms are checked individually, and a failed arm's last-error
+  text survives the other arm instead of being cleared by it.
+- Sequence, stream-source, soundfont and MIDI-sequence load failures now
+  log the miniaudio result or rejected size at the failure point, instead
+  of returning a generic error with no cause.
+- `AIL_mem_read` and `AIL_mem_prints` now refuse a count or string past
+  the file-load bound, as `AIL_mem_write` already did, instead of
+  clamping to the bound and copying toward it (a lying count over a
+  short buffer wrote past the caller's allocation).
+- `pathEql` folds Unicode case plus NFC on macOS as on Windows (default
+  APFS assumed; a case-sensitive volume's second case-differing load is
+  refused), and the shared file-open seam's regular-file predicate
+  refuses unclassified stat kinds (`.unknown`, e.g. a Windows junction)
+  on every target, so a junction cannot pass the staged-write rename or
+  log-append gates. No caller-visible behaviour change on supported
+  targets.
+
+## [0.14.12] - 2026-12-12
+
+### Fixed
+
+- Driver close now orphans digital samples and 3D samples like MIDI
+  sequences: a handle stopped mid-play reports
+  `SMP_PLAYINGBUTRELEASED` / `SEQ_PLAYINGBUTRELEASED` (16), stays
+  queryable, and frees itself when the game releases it, instead of
+  dangling over the freed driver.
+- The Python gates under `scripts/` now refuse `-h`/`--help` beside any
+  other argument (exit 2, usage error on stderr) instead of printing help
+  and exiting 0, as the shell gates and C/Zig harnesses already did; a
+  sole `-h`/`--help` still prints help on stdout, exit 0.
+- Internal dependency direction: `src/engine/asi.zig`,
+  `src/engine/midi.zig` and `src/engine/digital.zig` name
+  `RIB_INTERFACE_ENTRY`, `Sample.MsPosition`, `Provider` and `Filter`
+  from their owning modules instead of through the `root.zig` hub,
+  and the Miles 9.x queue/instance sweeps and counts moved from
+  `src/api/miles.zig` into `src/engine/miles_events.zig`, so the ABI
+  file holds wrappers only and no longer mutates the owner's
+  `g_instances`/`g_root`/`g_cached`/`g_persists` storage. No
+  caller-visible behaviour change.
+- The shared file-open seam (`src/utils/fs_compat.zig`) refuses a
+  non-regular path (directory, FIFO, or device) by pre-open stat and by
+  post-open kind check, so `readWholeFile`, `AIL_file_read`, and
+  `Sample.loadFromFile` cannot block on opening a FIFO or load a
+  directory's stat length as a file image. A symlink to a regular file
+  still opens.
+
+## [0.14.11] - 2026-12-12
+
+### Fixed
+
+- A close past the last digital-driver open no longer spends a phantom
+  open: the count floors at the live opens and the teardown claims the
+  table entry once, so a repeated close cannot wrap the count and strand
+  the device open, nor race a second teardown.
+- A `TMPDIR` with surrounding whitespace is trimmed before use, as
+  `OPENMILES_DEBUG` is, instead of being refused as not absolute and
+  sending the ASI image to the game directory.
+- Internal dependency direction: `src/engine/filter.zig` names
+  `DigitalDriver`/`Sample`/`Provider` from their owning modules instead
+  of through the `root.zig` hub it is imported back by, and
+  `src/engine/midi.zig` takes `satI32` from `utils/saturate.zig` directly.
+  No caller-visible behaviour change.
+- A balanced `RIB_load_provider_library` and
+  `RIB_free_provider_library` pair on a scan-loaded plugin no longer
+  unloads the scan's copy: adoption by a provider list now counts as
+  one file reference, so the direct load's free drops only its own.
+- Gate scripts spell the paths they report with forward slashes on
+  Windows, so a reported path matches the path a caller passes back in.
+- The mock ASI plugin states its ASLR and text-relocation flags
+  explicitly; `make setup-parity` creates the parity venv (`pefile`)
+  with the same hash pins as `make setup-tools`.
+- The regular-file check refuses an unclassified stat kind on every
+  target: `std.Io` classifies a plain file `.file` on Windows too, so
+  accepting `.unknown` there admitted a junction through the
+  symlink-safe write and log-append gates.
+- One path identity key folds case on macOS as on Windows, matching
+  default APFS, instead of treating a case-folded respelling of one
+  bank or plugin as a second file.
+
+### Changed
+
+- Documentation corrections: the logger comment no longer states a
+  stale call-site count, the export-parity note states the v9 total as
+  the table names plus the two variadic `/EXPORT:` directives, and the
+  API status table lists the 6.5-6.6 stream volume/pan and
+  reverb-level functions.
+
+## [0.14.10] - 2026-12-12
+
+### Fixed
+
+- The Linux plugin loader (`src/utils/dynlib.zig`) refutes a dynamic
+  plugin image on an architecture with no named RELATIVE relocation
+  (for example s390x) instead of loading it half-repaired: writable
+  segments are recopied but pointers stayed at link-time addresses, so
+  the first dereference crashed. An image with no DYNAMIC segment has
+  nothing to rebase and still loads.
+- The release-version gate was red on a clean tree: consumer-facing
+  commits after `## [0.14.9]` was cut landed with no CHANGELOG.md entry
+  at or after them before publication. This section records them
+  in the next version instead of extending the cut section, and bumps
+  `.version` past `0.14.9` in the same
+  change, with the `TEST_VERSION` fallback and the SBOM regenerated to
+  match (`build.zig.zon`, `tests/test_utils.h`, `SBOM.cdx.json`), as
+  the Release process above prescribes. The changes recorded are:
+  - Sequence controller state no longer leaks across loads
+    (`src/engine/midi.zig`, `src/api/midi.zig`); bank and RIB names
+    fold the same way as bank paths (`src/api/rib.zig`,
+    `src/api/v8.zig`, `src/engine/soundbank.zig`,
+    `src/rib/provider.zig`); gate inputs fail closed on unread files
+    (`scripts/check_build_modes.py`, `scripts/check_exports.py`,
+    `scripts/check_header.py`, `scripts/check_release_version.py`,
+    `scripts/check_test_collection.py`); and the linker hardening
+    defaults are stated explicitly (`build.zig`).
+  - The `gh` tarball extraction in `.github/workflows/release.yml`
+    now passes `--no-same-owner --no-same-permissions` like every
+    other workflow extraction, so a tarball entry cannot restore
+    owner or setuid bits, and both workflow `uv venv` builds pass
+    `--clear` so a stale `tools-venv` from an earlier step or cache
+    cannot leak an unpinned interpreter or package into the gate.
+  - Stale threat-model anchors are re-aimed: references into
+    `src/utils/logger.zig`, `src/api/rib.zig`, `src/main_test.zig`,
+    `src/engine/midi.zig`, `scripts/package_release.sh` and
+    `.github/workflows/release.yml` had drifted, so
+    `make check-threat-model` (in `make lint`) failed on a clean
+    clone. Regenerated with `make update-threat-model`
+    (`docs/THREAT_MODEL.md`); the two `setAutoUpdate` references the
+    shift does not explain were re-aimed by hand to the concurrent
+    toggle test (`src/main_test.zig`).
+- A whitespace-only `TMPDIR` or `OPENMILES_LOG_PATH` export (a launcher
+  padding the variable) is reported and ignored as the empty export it is,
+  instead of a relative-path refusal or a file named `" "`.
+- `package_release.sh` drops ambient `TAR_OPTIONS`, `XZ_DEFAULTS` and
+  `XZ_OPT` with the existing `GZIP` set, so a host export cannot steer the
+  release tarball's member names.
+- The release-version gate now fails closed on unread gate inputs and
+  groups its OOM stall (`scripts/check_release_version.py`,
+  `scripts/check_build_modes.py`, `scripts/check_exports.py`,
+  `scripts/check_header.py`, `scripts/check_test_collection.py`).
+- The shipped linker hardening defaults are stated explicitly in
+  `build.zig` (`link_z_lazy`, `linker_dynamicbase`, `link_z_notext`), so a
+  Zig default flip cannot silently ship partial RELRO or a non-ASLR image.
+
+## [0.14.9] - 2026-12-12
+
+### Removed
+
+- Dead `fitsFolded` and test-only `writeFolded` from `src/utils/textkey.zig`
+  (with their sole-caller scratch helpers); the tests now assert through
+  `writeFoldedIfFits`, the one fold-into-buffer path production uses. No
+  caller-visible behaviour change.
+
+### Fixed
+
+- Bare RIB providers are now bounded (`max_live_providers` in
+  `src/rib/provider.zig`): `RIB_alloc_provider_handle` and static loads
+  via `Provider.init` claim a live slot dense-loaded plugins never need,
+  so an alloc-without-free loop stops at the ceiling instead of growing
+  untracked. Interface entry totals are bounded the same way.
+- Repeated `AIL_play_event` and enqueue-end delivery run once per
+  hand-off (`src/engine/miles_events.zig`, `src/api/quick.zig`): the
+  enqueue-end callback no longer re-fires on a second call.
+- The release-version gate was red on a clean tree: consumer-facing
+  commit `2673d34` landed after `## [0.14.7]` was cut with no
+  CHANGELOG.md entry at or after it before `## [0.14.8]` was cut, and
+  commits after that cut (`11a3b64`, `8e4c1c7`, `9f7206a`, `0160f89`)
+  had no later entry; the WAV marker entry also sat under
+  `## [Unreleased]` above the cut `0.14.8` section. This section
+  records them in the next version instead of extending a cut
+  section, as the Release process prescribes. `.version` is bumped
+  past `0.14.8` in the same change as this section, with the
+  `TEST_VERSION` fallback and the SBOM regenerated to match
+  (`build.zig.zon`, `tests/test_utils.h`, `SBOM.cdx.json`). The
+  changes recorded are:
+  - Engine I/O and the handle registry are now taken from their owners
+    (`src/engine/asi.zig`, `src/engine/digital.zig`,
+    `src/engine/filter.zig`, `src/engine/midi.zig`,
+    `src/engine/miles_events.zig`, `src/engine/timer.zig`) instead of
+    threaded through call sites.
+  - The WAV marker and non-Windows path fold (`efc9d43`): cue marker
+    labels compare with the same case-folded, NFC identity key as bank
+    and event names, so `AIL_WAV_marker_by_name` no longer answers a
+    decomposed (NFD) or differently cased query with not-found where
+    the label in the image was precomposed, and vice versa; off
+    Windows `pathEql` compares paths after NFC normalization (case
+    preserved), so the NFD filename macOS stores and the NFC spelling
+    a bank or config carries are one file, while distinct-case files
+    on a case-sensitive filesystem stay distinct.
+  - The volume-curve, header-scope, and `src/mss.h` corrections
+    (`a233150`): the perceptual curve is named for MSS 6.5 with the
+    pre-6.5 linear table stated, undeclared exports are described as a
+    class the header gate reports rather than a fixed list, and the
+    redist ceiling states its bound.
+  - IMA ADPCM encoding hoists the step terms and skips per-sample bounds
+    tests on full blocks (`src/engine/audio_encoding.zig`); output
+    unchanged. Duplicated helpers in `src/utils/` (`atomic64`,
+    `mss_math`, `textkey`) are collapsed, and the `fitsFolded`
+    double-normalize path is dropped for `writeFoldedIfFits`
+    (`src/engine/miles_events.zig`, `src/utils/textkey.zig`); no
+    caller-visible behaviour change.
+- Compare WAV cue marker labels with the same case-folded, NFC identity
+  key as bank and event names: `AIL_WAV_marker_by_name` answered a
+  decomposed (NFD) or differently cased query with not-found where the
+  label in the image was precomposed, and vice versa. Off Windows,
+  `pathEql` now compares paths after NFC normalization (case preserved):
+  the NFD filename macOS stores and the NFC spelling a bank or config
+  carries are one file, so a provider, bank, or soundfont is no longer
+  loaded twice under two spellings, while distinct-case files on a
+  case-sensitive filesystem stay distinct.
+- The bank-name check in `AIL_open_soundbank` now compares the raw
+  `SoundBankName[4]` field bytes folded, so a decomposed caller spelling
+  opens the bank whose field is precomposed (and vice versa) where bytes
+  past the character-cut read-back are alphabet, not the cut. Interface
+  and entry names in the RIB registry fold the same way: a decomposed or
+  differently cased spelling dedups, unregisters, and resolves the same
+  registration and token instead of missing it by byte equality. A
+  redist directory path is refused at the `MAX_PATH` unit limit, counting
+  an astral character as its surrogate pair.
+- A repeated `Filter.detachSample` after a sample moved to another filter
+  no longer reroutes it off the new filter or clears its back-reference
+  while the new filter still tracks it: detach is a no-op for a sample the
+  filter does not hold.
+- `AIL_file_size` refuses a directory: it answered with the directory's own
+  stat length instead of 0 with a file error, so a caller sizing a read
+  buffer from it read a buffer the read then failed on.
+- A reused sequence handle no longer reports the predecessor file's
+  controller state: `AIL_load_sequence`-family loads clear the bank select
+  and controller shadow `AIL_controller_value` and the timbre callback
+  read, `AIL_register_ICA_array` records its controllers like every other
+  CC entry point, and a seek past a bank select updates the reported bank
+  (`src/engine/midi.zig`, `src/api/midi.zig`).
+- Caller allocations are now bounded and the error string is read safely:
+  `AIL_mem_alloc_lock`, `AIL_mem_alloc_lock_info` and `MSS_alloc_info` refuse
+  a size past the file-load ceiling instead of asking `malloc` for GiBs on
+  an asset-derived claim (`src/api/memory.zig`, `src/api/v9.zig`);
+  `AIL_mem_free_lock` takes an optional pointer, so freeing a failed
+  allocation's null is a no-op instead of a trap/UB (`src/api/memory.zig`);
+  and `AIL_set_error` bounds its `span` at the error buffer's capacity, so
+  an unterminated caller string cannot over-read (`src/api/digital.zig`).
+- Stale threat-model anchors are re-aimed: references into
+  `src/api/digital.zig`, `src/api/v9.zig`, `src/api/memory.zig`,
+  `src/engine/audio_encoding.zig` and `src/main_test.zig` had drifted after
+  the edits above, so `make check-threat-model` (in `make lint`) failed on
+  a clean clone. Regenerated with `make update-threat-model`
+  (`docs/THREAT_MODEL.md`); every printed move was a majority shift in its
+  file, and none was left unrewritten.
+
+## [0.14.8] - 2026-12-12
+
+### Fixed
+
+- Unify the little-endian 16-bit PCM copy (`copyLePcm16Owned` in
+  `audio_encoding`) so the compress/process paths cannot drift on
+  alignment, endianness, or the load-size bound; merge the duplicated
+  error arm in the ASI temp-path formatter; saturate the `tsf_set_output`
+  rate instead of a panicking narrow cast, drop a redundant cast in the
+  low-pass node config, refuse past-cap sequences before the TML cast
+  (clamped, never panicking), and drop dead allocator parameters from the
+  textkey decomposition helpers.
+- `AIL_get_preference` / `AIL_set_preference` now refuse
+  a slot past that era's `N_PREFS` table (46 pre-9.0, 40 at 9.x) instead of
+  storing it in a fixed 512-slot table no MSS build has.
+- Freeing a provider module now unlinks it from every live driver's list
+  even when an allocation would fail: the driver-table snapshot in
+  `unpublishProvider` is a stack copy capped at `max_tracked_drivers`, not
+  a heap dupe whose failure left the freed pointer in older drivers'
+  lists (a second free at that driver's deinit).
+- Plugin-supplied interface and entry names in the RIB registration and
+  lookup paths are now read with a bounded terminator search
+  (`src/rib/provider.zig`, `src/api/rib.zig`), like the entry names on
+  the registration callback already were. A name with no terminator
+  within the bound (the pointer is the plugin's to point anywhere) now
+  refuses the registration or lookup instead of an unbounded `span` read
+  past the module's data. A caller that relied on an unterminated or
+  over-long name resolves gets the refusal instead.
+- The release-version gate was red on a clean tree: consumer-facing commits
+  `08380c6` and `8020f5e` landed after `## [0.14.7]` was cut with no later
+  CHANGELOG.md entry, so the post-cut check failed. This section records
+  them in the next version instead of extending the cut section, as the
+  Release process prescribes. `.version` is bumped past `0.14.7` in the
+  same change as this section, with the `TEST_VERSION` fallback and the
+  SBOM regenerated to match (`build.zig.zon`, `tests/test_utils.h`,
+  `SBOM.cdx.json`). The changes recorded are:
+  - A repeated DLS driver close now restores the displaced driver once
+    (`src/api/dls.zig`, `src/root.zig`); the second close no longer
+    re-registers the driver a later open displaced.
+  - Virtual-clock spans past the i64 range now saturate instead of
+    wrapping (`src/utils/clock.zig`, `src/engine/digital.zig`).
+  - `MilesGetBankFunctions` (`src/mss.h`) now documents the stored table
+    the setter keeps: it returns the last pointer given to
+    `MilesSetBankFunctions`, or NULL before any set, instead of claiming
+    it always returns NULL. No invocation site calls the table either way.
+- The release packager and workflow smoke now refuse a ReleaseSafe DLL
+  (`scripts/package_release.sh`, `.github/workflows/release.yml`): it
+  carries the same `.buildid` Debug Directory record as ReleaseFast, so
+  the packager stamped `ReleaseFast` in BUILDINFO.txt over ReleaseSafe
+  bytes; the std safety-check panic strings now distinguish them.
+- Ambient `BUILD_PATH_PREFIX_MAP` and `ZERO_AR_DATE` are refused on the
+  raw `zig build` path and dropped by make, the gates, and the shell
+  rebuild paths (`build.zig`, `Makefile`, `scripts/gate_common.py`,
+  `scripts/check_toolchain_pins.py`, `scripts/package_release.sh`,
+  `scripts/check_all_versions.sh`), held to one set by `check-pins`.
+
+## [0.14.7] - 2026-12-12
+
+### Fixed
+
+- `make check` now matches what CI runs: it rebuilds the native library in
+  shipped mode and asserts every shipped artifact is present and non-empty
+  after the cross-compiles, as CI's final steps do, and its clean-tree
+  refusal now counts untracked files, which `git archive HEAD` would omit
+  from the reproducibility mirror (gitignored paths such as `test_media/`
+  still do not count). Documentation no longer claims CI's exact order:
+  `compile-all` and `test-baseline` run early locally to fail fast.
+
+
+### Fixed
+
+- The miniaudio declaration views now mirror `MA_NO_AVX2` (`build.zig`):
+  consumer-facing commit `57062bc` landed after `## [0.14.5]` was cut
+  with no CHANGELOG.md entry at or after it before `## [0.14.6]` was cut,
+  so the pre-cut check failed. Without the define the translate-C view
+  declared the AVX2 forms the implementation no longer provides.
+  `.version` is bumped past `0.14.6` in the same commit as this section,
+  with the `TEST_VERSION` fallback and the SBOM regenerated to match
+  (`build.zig.zon`, `tests/test_utils.h`, `SBOM.cdx.json`).
+
+## [0.14.6] - 2026-12-12
+
+### Fixed
+
+- Log records and error strings now neutralize U+2028/U+2029 line separators
+  and deprecated bidi controls (U+206A to U+206F) in untrusted names, and the
+  plugin-name gates refuse them; a pre-existing debug log is tightened to
+  owner-only on its opened handle instead of keeping world-readable modes.
+- The release-version gate was red on a clean tree: consumer-facing commit
+  `c6fdf0e` landed after `## [0.14.4]` was cut with no CHANGELOG.md entry at
+  or after it before `## [0.14.5]` was cut, so the pre-cut check failed.
+  `.version` is bumped past `0.14.5` in the same commit as this section,
+  with the `TEST_VERSION` fallback and the SBOM regenerated to match
+  (`build.zig.zon`, `tests/test_utils.h`, `SBOM.cdx.json`).
+- `AIL_strnicmp` and the Miles label glob now compare by Unicode identity
+  key, like the name-key paths recorded under `## [0.14.3]`: full case
+  folding plus NFC normalization (`src/api/v8.zig`,
+  `src/engine/miles_events.zig`, `src/utils/textkey.zig`), so an accented
+  uppercase letter, a decomposed spelling, and the Kelvin sign match
+  their folded precomposed forms (`CAFÉ` matches `café`,
+  `caf` + U+0301 matches `café`, `KICK` with U+212A matches `kick`).
+  `AIL_strnicmp` now applies its byte budget `n` to the folded form, not
+  to the raw bytes, so callers sizing `n` to raw uppercase bytes still
+  compare; invalid UTF-8 keeps its legacy byte compare. ASCII names key
+  exactly as before.
+- Log records and error strings now neutralize invalid UTF-8 bytes and
+  truncated sequences to `.`, so every sink reports valid UTF-8
+  (`src/utils/logger.zig`): previously a broken byte passed through as
+  it came in. The write-path gate now also refuses an interior `.`
+  component and an empty component (`sub/./out.bin`, `a//b.bin` read
+  differently from the name a reviewer sees); a leading empty component
+  of a POSIX absolute path stays accepted (`src/utils/path_safety.zig`).
+  A caller that relied on either spelling gets the gate's refusal
+  instead of a write.
+- Prescribed `uv` installs in `CONTRIBUTING.md`, the requirements
+  headers, `scripts/check_exports.py` hints, the `Makefile` parity error,
+  and the workflows now also clear the ambient `UV_DEFAULT_INDEX`, like
+  the `UV_INDEX` family already cleared, and
+  `scripts/check_toolchain_pins.py` holds every prescribed install to
+  it. Hash pins bound the bytes either way; an ambient default index
+  could still widen resolution past the named PyPI `--default-index`
+  before the hash check.
+- `Sample3D.setAutoUpdate` repeat-enables now recheck under the registry
+  lock (`src/engine/digital.zig`): two concurrent enables claim one
+  auto entry instead of appending twice and orphaning the first slot.
+  A single-threaded enable or disable is unchanged.
+- Identity-name folding no longer pays two page-allocator round trips
+  per short key (`src/utils/textkey.zig`, `src/engine/miles_events.zig`,
+  `src/engine/soundbank.zig`): a short key with the page allocator now
+  folds in a fixed stack buffer and spills to the heap only past 512
+  codepoints, with the same folded result. No exported behaviour change.
+- The resolved log configuration line names the resolved file as
+  appended to only on a run that opened it (logging on); a logging-off
+  or failed-open run now reads `would append to '<path>'`
+  (`src/utils/logger.zig`, `README.md`), and the stderr echo renders
+  the longest accepted log path instead of dropping past the
+  per-record budget. A failed `RIB_register_interface` now also sets
+  `AIL_last_error`, and unreadable `OPENMILES_DEBUG` /
+  `OPENMILES_LOG_PATH` values on Windows are reported on stderr
+  instead of silently keeping the defaults (`src/api/rib.zig`,
+  `src/utils/logger.zig`). Returned values are unchanged.
+- MIDI render hoists its prefix, trigger, sequence, and driver callback
+  loads to one per buffer (`src/engine/midi.zig`): a callback
+  re-registered mid-buffer is now picked up next buffer, as the beat
+  callback already was, instead of mid-buffer. Existing registrations
+  are unchanged.
+- The dynlib double-close test now opens the mock plugin the test step
+  installs instead of the host glibc soname `libc.so.6`
+  (`src/utils/dynlib.zig`), so it runs on musl test targets instead of
+  skipping; an absent mock still skips. No exported behaviour change.
+
+### Breaking
+
+- Zig API only (no exported C symbol changes; `make check-header` and
+  `make check-versions` still pass): `openmiles.claimSlot` and
+  `openmiles.releaseSlot` were removed in `d36a16a` with no replacement
+  under those spellings, and `openmiles.pref_dig_mixer_channels_v9` was
+  removed in the same commit. C and DLL consumers are unaffected.
+  Migrate: `openmiles.claimSlot(&live, cap)` becomes
+  `openmiles.ceilings.claimSlot(&live, cap)`, and
+  `openmiles.releaseSlot(&n)` becomes
+  `openmiles.ceilings.releaseSlot(&n)`; a reader of
+  `pref_dig_mixer_channels_v9` (value 3) uses the literal `3` on
+  MSS 9.x or `openmiles.digMixerChannelsSlot()` in build-gated code.
+  This release carries the break because the removal already shipped
+  in `d36a16a` between the `## [0.14.4]` and `## [0.14.5]` cuts with no
+  entry at the time; while `0.x` SemVer promises nothing (see Release
+  process), the break is named here rather than inferred from the
+  patch digit.
+
+### Changed
+
+- The pending-enqueue queue moved from the v9 API file to the engine
+  (`src/api/v9.zig`, `src/engine/miles_events.zig`):
+  `AIL_enqueue_event_*` wrappers now delegate to the engine enqueue
+  helpers in `miles_events`, and `MilesShutdownEventSystem` clears
+  the queue through the engine (`ev.clearPendingEnqueues()`) instead
+  of importing its sibling. The 256-token ceiling, untracked-token
+  behaviour, and returned ids are unchanged. Internal Zig-API only;
+  no exported behaviour change.
+- `.version` is bumped past `0.14.5` in the same commit as this
+  section, with the `TEST_VERSION` fallback and the SBOM regenerated
+  to match (`build.zig.zon`, `tests/test_utils.h`, `SBOM.cdx.json`):
+  consumer-facing commits `eb9e806`, `9209669`, `6ae2a05`, `8323f64`,
+  `d36a16a`, `a83859f`, `77b7d32`, `c6fdf0e`, `d8b2048`, `1d53264` and
+  `33dc604` landed after the `## [0.14.4]` cut (`809a535`) with no
+  CHANGELOG.md entry at or after them before the `## [0.14.5]` cut
+  (`e411812`), so the pre-cut check fails on `0.14.5`; `33dc604`
+  also landed after the `## [0.14.5]` cut with no later entry
+  (`eb22292`, `4af70ab` touch no consumer path), so the post-cut
+  check fails too. Entries for `d36a16a` (Breaking above) and the
+  other unrecorded commits are folded into this section instead of
+  amending the frozen `## [0.14.5]` section.
+
+## [0.14.5] - 2026-12-12
+
+### Fixed
+
+- v7 sample-stage attributes now route filter stages (1-8) to the sample's
+  attached filter instead of silently doing nothing; decoder/merge stages
+  stay no-ops, as the v8 stage-property spelling already behaved.
+- Pre-v7 `HMSSENUM` enumerators (`AIL_enumerate_filters`,
+  `AIL_enumerate_3D_providers`, `RIB_enumerate_providers`, and the filter,
+  3D, interface, and sample-stage attribute walks) now start a walk seeded
+  with `MSS_FIRST` (-1) instead of returning an empty walk, matching the
+  v8 and `Miles*` walks and the shared `HMSSENUM` cursor type.
+- Release tar extraction ignores ambient tar steering (`TAR_OPTIONS`,
+  `GZIP`, `XZ_DEFAULTS`, `XZ_OPT`): the `Makefile` unexports and the
+  workflows unset them before extracting pinned tool tarballs, so host
+  environment cannot steer extraction of the hash-verified archives.
+- The ELF hardening gate also rejects a `TEXTREL` dynamic relocation.
+- Timed and shipped builds now name ReleaseFast instead of relying on
+  the Debug default: `make build`, the CI Build step, the native
+  install-set build, and the check-build-modes gate fails every other
+  bare `zig build` (the Debug edit loop, compile-all, sanitize,
+  baseline, v4-surface and test-collection builds remain named uses).
+- `.version` is bumped past `0.14.4` in the same commit as this section,
+  with the `TEST_VERSION` fallback and the SBOM regenerated to match
+  (`build.zig.zon`, `tests/test_utils.h`, `SBOM.cdx.json`):
+  consumer-facing commits after the `## [0.14.4]` cut (`809a535`) also
+  landed after the `## [0.14.3]` cut with no CHANGELOG.md entry at or
+  after them before the `0.14.4` cut, so the release gate read both as
+  unrecorded (the pre-cut check on `2ca893e`, the post-cut check on
+  `d36a16a`).
+- Name and label comparisons skip the full Unicode fold for all-ASCII
+  inputs (`src/utils/textkey.zig`, `src/engine/miles_events.zig`,
+  `src/api/miles.zig`): `eqlFolded` compared two ASCII names by folding
+  and NFC-normalizing both sides on every call, and the Miles label
+  filters re-scanned the query to its NUL for every instance passed.
+  ASCII is its own NFC and ASCII folding is lowercasing, so both paths
+  now answer without normalizing or re-spanning; a non-ASCII byte on
+  either side still takes the full fold, and no exported behaviour
+  changes.
+- The release packager and the release workflow now refuse a Debug DLL
+  (`scripts/package_release.sh`, `.github/workflows/release.yml`): a Debug
+  PE carries no Debug Directory, so it passed the stripped check while
+  `BUILDINFO.txt` named it ReleaseFast. A zero-size Debug Directory is
+  now refused as a non-shipped-mode build in both.
+- Ambient Python steering (`PYTHONPATH`, `PYTHONHOME`, `PYTHONSTARTUP`,
+  `PYTHONEXECUTABLE`) is refused or dropped with the other build-steering
+  variables (`build.zig`, `Makefile`, `scripts/gate_common.py`,
+  `scripts/package_release.sh`, `scripts/check_all_versions.sh`): an
+  ambient value redirected the gate interpreter's module search while
+  `zig version` still reported the pin. No exported behaviour change.
+
+## [0.14.4] - 2026-12-12
+
+### Fixed
+
+- Seeking a stream whose effective rate resolves to zero no longer
+  rewinds to frame 0 (`src/engine/digital.zig`): a zero rate has no
+  millisecond-to-frame mapping, so the seek is skipped instead of
+  reading as a request for 0 ms. The mix dispatch block size saturates
+  instead of overflowing on a hostile frame count, and a release-slot
+  counter with no claim held saturates at 0 instead of wrapping, a
+  segment-offset overflow in the ELF fixup reader fails closed, and
+  `satU64` saturates at 2^64 rather than a decimal approximation below
+  it (`src/utils/ceilings.zig`, `src/utils/dynlib.zig`,
+  `src/utils/saturate.zig`).
+- Test-name escape decoding is unified across the build and the Python
+  gates (`build.zig`, `scripts/gate_common.py`): `\n`, `\xHH` and
+  `\u{...}` in a declared test name now fold as the runner prints them
+  instead of folding every escape to its second character, so a
+  `-Dtest-filter` naming such a test matches it in `zig build test` as
+  `make list-tests` lists it. No exported behaviour change.
+- The `AIL_3D_sample_volume` fresh-sample default was already recorded
+  under `## [0.14.2]`; the release-version gate was red again:
+  consumer-facing commits `cc4b3f8`, `0cd268c` and `2ca893e` landed
+  after `## [0.14.3]` was cut with no later CHANGELOG.md entry, so the
+  post-cut check failed, and `cc4b3f8` also landed after `## [0.14.2]`
+  was cut with no entry at or after it before the `## [0.14.3]` cut, so
+  the pre-cut check failed. `.version` is bumped past `0.14.3` in the
+  same commit as this section, with the `TEST_VERSION` fallback and the
+  SBOM regenerated to match (`build.zig.zon`, `tests/test_utils.h`,
+  `SBOM.cdx.json`).
+
+## [0.14.3] - 2026-12-12
+
+### Fixed
+
+- The build and tests no longer assume a POSIX `sh` or native byte order
+  (`build.zig`, `src/main_test.zig`): the missing-`test_media` note runs
+  through `zig run` on a generated literal instead of `sh -c` (a native
+  Windows host has no POSIX shell on PATH), and the streaming-sentinel
+  test writes its size field little-endian instead of `std.mem.toBytes`
+  (native order named a different body size on a big-endian host). No
+  exported behaviour change.
+- Identity text (bank event and sound names, Miles event-system variable,
+  cache, persist, and label-limit names, labels, the Windows bank-registry
+  path fold, and the bank-name check in `AIL_open_soundbank`) now compares
+  by a Unicode identity key: full case folding plus NFC normalization
+  (`src/utils/textkey.zig`). Previously ASCII-only folding made the NFC and
+  NFD spellings of one accented name, and upper-case accented letters,
+  read as different names, so a lookup missed an entry that was present.
+  ASCII names key exactly as before; invalid UTF-8 keeps its bytes.
+
+### Changed
+
+- The release-version gate was red again: consumer-facing commit
+  `af5066f` (the `sh`/native-endian fix above) landed after `## [0.14.1]`
+  was cut with no CHANGELOG.md entry at or after it before the
+  `## [0.14.2]` cut, so the pre-cut check failed. `.version` is bumped
+  past `0.14.2` in the same commit as this section, with the
+  `TEST_VERSION` fallback and the SBOM regenerated to match
+  (`build.zig.zon`, `tests/test_utils.h`, `SBOM.cdx.json`).
+
+## [0.14.2] - 2026-12-12
+
+### Fixed
+
+- A fresh 3D sample starts at `DIG_DEFAULT_VOLUME` like a fresh 2D sample
+  (`src/engine/digital.zig`): `AIL_3D_sample_volume` no longer reports the
+  hard 127 after the game set the preference, before any set. At the seeded
+  default (127) the level is unchanged.
+- `OPENMILES_LOG_PATH` naming a device (`NUL`, `CON`, `/dev/null`, a
+  terminal) keeps the default log file instead of appending to the device
+  (`src/utils/logger.zig`): the regular-file check runs only after an open
+  that can block on a FIFO or silently discard records on a null device.
+- Closing a loaded plugin library twice is now a no-op on its second
+  close on Windows too (`src/utils/dynlib.zig`): the x86-windows close
+  passed an undefined `HMODULE` to `FreeLibrary` instead of honouring
+  the closed flag the double-close fix under 0.14.1 established. The
+  first close releases the module as before; no exported behaviour
+  change for a single close.
+- Releasing a RIB provider twice is now a no-op on its second release
+  (`src/rib/provider.zig`, `src/root.zig`, `src/utils/handle_registry.zig`):
+  the released-address gate (`isHandleReleased`) runs before any field
+  read, so a repeat `RIB_free_provider_handle` / `RIB_free_provider_library`
+  / image release no longer unloads the module or frees the provider
+  again. A first release releases as before.
+- A failed image publish no longer leaves the provider claiming an image
+  reference nobody tracks (`src/rib/provider.zig`): the publish claim is
+  rolled back when the registry append fails, so the caller's close
+  unloads this copy and a repeat open reloads it instead of leaking the
+  module and its temp image.
+- The log cap is enforced when staged and spill bytes drain
+  (`src/utils/logger.zig`), and a staged whole-file write rechecks the
+  destination's final component for a swapped-in link just before the
+  rename (`src/utils/fs_compat.zig`): over-cap bytes drop whole instead
+  of growing the log past `max_log_bytes`, and a link swapped in while
+  the staging neighbour was written is refused instead of replaced.
+- Teardown keeps live state after a failed step: buses allocated while
+  a driver tears down are no longer cleared by a trailing clear
+  (`src/engine/digital.zig`), and a failed capture stop leaves
+  `Input` reporting recording (and retriable) instead of stopped
+  (`src/engine/input.zig`). A successful teardown/stop is unchanged.
+- Repeat play/resume is idempotent per operation: resuming a started
+  voice and replaying a redbook range already playing no longer restart
+  the clock or rewind the position (`src/engine/digital.zig`,
+  `src/engine/redbook.zig`). A different range or a paused/stopped
+  voice still starts as before.
+- A plugin directory scan stops at the provider ceiling
+  (`max_scanned_plugin_names`, 256; `src/root.zig`): a directory with
+  more plugin-named files than providers can ever be adopted no longer
+  allocates without bound before the ceiling is consulted. Adoptable
+  counts are unchanged.
+- Truncated multi-byte UTF-8 in a log record no longer aborts the scrub
+  (`src/utils/logger.zig`): a lead byte whose continuations are missing
+  is kept broken instead of tripping the decoder's lead-shape assert.
+- The v9 pending-enqueue builder map is bounded at 256 tokens
+  (`src/api/v9.zig`, `src/api/miles.zig`): past the ceiling the token is
+  returned untracked (its builders no-op, its end enqueues against the
+  root system) with the ceiling named in the error, a null-name end now
+  cancels the token instead of leaving it pending forever, and event
+  shutdown drops every pending token. Consumers who end or cancel every
+  builder are unaffected.
+- The logger console sink is gated when logging is off
+  (`src/utils/logger.zig`): records emitted directly with logging off
+  stage to the file sink only instead of also copying to the console,
+  except before any sink exists, where the record still goes to the
+  console. `log()` records are unchanged.
+
+### Changed
+
+- Ambient pkg-config steering (`PKG_CONFIG*`) is refused in every build
+  path like the other C-steering variables (`Makefile`, `build.zig`,
+  `scripts/gate_common.py`): an ambient `PKG_CONFIG` executable or
+  `PKG_CONFIG_PATH`/`LIBDIR` family could substitute includes/libs while
+  `zig version` still reports the pin. No module calls
+  `linkSystemLibrary` today; the refusal only closes the path before a
+  bump adds one.
+- The handle-registry helpers drop their unused allocator parameter
+  (`src/utils/handle_registry.zig`, `src/root.zig`, `src/engine/input.zig`,
+  `src/engine/redbook.zig`): `openmiles.trackLiveHandle` /
+  `claimHandleRelease` / `isHandleReleased` keep their spellings and
+  behaviour. Internal Zig-API only; no exported behaviour change.
+- 3D handle dispatch reads a lock-free slot mirror of the driver table
+  instead of taking its mutex per frame (`src/root.zig`). No exported
+  behaviour change.
+- The release-version gate was red again: consumer-facing commits landed
+  after `## [0.14.1]` was cut (and one consumer-facing commit landed
+  after `## [0.14.0]` was cut with no entry before the 0.14.1 cut), so
+  the post-cut and pre-cut checks failed. `.version` is bumped past
+  `0.14.1` in the same commit as this section, with the `TEST_VERSION`
+  fallback and the SBOM regenerated to match (`build.zig.zon`,
+  `tests/test_utils.h`, `SBOM.cdx.json`).
+
+## [0.14.1] - 2026-12-12
+
+### Fixed
+
+- Closing a loaded plugin library twice is now a no-op on its second
+  close (`src/utils/dynlib.zig`): std's close undefines the handle, so a
+  repeat close munmapped or `dlclose`d undefined memory, and a repeat
+  Windows close passed an undefined `HMODULE` to `FreeLibrary`. The
+  first close releases the module as before; no exported behaviour
+  change for a single close.
+
+### Changed
+
+- The pure `AILMIXINFO` layout and the path-safety gates
+  (`isSafeWritePath`, `isSafeProviderLibraryPath`, `isSafePluginFilename`,
+  `isPluginExtension`) live in `src/utils/soundinfo.zig` and
+  `src/utils/path_safety.zig` and are re-exported from `src/root.zig`
+  under their existing `openmiles.*` spellings (`src/root.zig`,
+  `src/utils/soundinfo.zig`, `src/utils/path_safety.zig`). Internal
+  only; no exported behaviour change.
+- The token-echo `AIL_*` stubs in the v8/v9 surfaces discard their
+  arguments as unnamed parameters instead of assigning them away; each
+  still returns its previous value (`src/api/v8.zig`, `src/api/v9.zig`).
+  Internal only; no exported behaviour change.
+- The release-version gate was red a different way: `## [0.14.0]` was cut
+  in the same commit as the ambient-`uv` fix below, so the post-cut
+  check found no consumer-facing commit after its cut, while the three
+  consumer-facing commits immediately before that cut (the DynLib
+  double-close fix, the `AILMIXINFO`/path-gate move, and the stub
+  cleanup above) landed after `## [0.13.2]` with no entry under
+  `## [Unreleased]` and were folded into no cut section. `.version` is
+  bumped past `0.14.0` in the same commit as this section, with the
+  `TEST_VERSION` fallback and the SBOM regenerated to match
+  (`build.zig.zon`, `tests/test_utils.h`, `SBOM.cdx.json`).
+
+## [0.14.0] - 2026-12-12
+
+### Fixed
+
+- Prescribed `uv` installs in `CONTRIBUTING.md`, the requirements
+  headers, `scripts/check_exports.py` hints, and the `Makefile` parity
+  error now clear the ambient `UV_INDEX` / `UV_INDEX_URL` /
+  `UV_EXTRA_INDEX_URL` / `UV_FIND_LINKS` environment like the workflows
+  already did, and `scripts/check_toolchain_pins.py` holds every
+  prescribed install to it. Hash pins bound the bytes either way; an
+  ambient index could still widen resolution past the named PyPI
+  `--default-index` before the hash check.
+- The native plugin harness and the harness compile-check in `make
+  check`/CI now build at ReleaseFast, the shipped mode: a bare `zig build`
+  defaulted both to Debug, so the dlopen path no other run reaches ran
+  unoptimized code and the timed compile-check reported a Debug figure.
+  `make check-build-modes` fails any timed, run or shipped-compile command
+  that names no mode (the Debug edit loop, compile-all, sanitize and
+  baseline runs excepted by name), and `make check-install-set` names the
+  platform library instead of globbing any shared library in the prefix
+  (`Makefile`, `.github/workflows/ci.yml`, `scripts/check_build_modes.py`).
+
+## [0.13.2] - 2026-12-12
+
+### Fixed
+
+- Ambient C-steering variables (`CFLAGS`/`CPPFLAGS`/`LDFLAGS`, `CC`/`CXX`,
+  `CPATH` and the `*_INCLUDE_PATH`/`LIBRARY_PATH`/Nix family,
+  `SOURCE_DATE_EPOCH_LOCAL`) no longer reach a build: the Makefile
+  unexports them, `build.zig` refuses them on the raw `zig build` path,
+  and the gate scripts drop the same set, so a make-driven, direct and
+  gate build compile identically on every host (`Makefile`, `build.zig`,
+  `scripts/gate_common.py`, `scripts/check_all_versions.sh`,
+  `scripts/package_release.sh`).
+- `AIL_file_size` refuses a file past the 256 MiB load bound (returns 0
+  with an oversized-file error) like `AIL_file_read`, so a caller cannot
+  size a buffer from its answer and then copy past the bound; and a
+  failed hardened plugin load no longer falls back to plain
+  `LoadLibraryW`, whose cwd/PATH search order would discard the
+  `LoadLibraryExW` search restrictions (`src/root.zig`,
+  `src/utils/dynlib.zig`).
+- `AIL_minimum_sample_buffer_size` scales with `rate`/`format` (about
+  46 ms of audio, floored at 2048 bytes; 0 for a null sample) instead of
+  returning a constant, and the `AIL_enqueue_event_*` builders now
+  accumulate per-token context and apply variable settings, with
+  `AIL_enqueue_event_end_named` enqueueing the named event and returning
+  its queued id (`src/api/digital.zig`, `src/api/v9.zig`).
+- `AIL_process_digital_audio` and `AIL_size_processed_digital_audio`
+  ceiling the resampled point count (`ceil(points*dest/rate)`) instead of
+  truncating, so a downsampled 1-point source reports and emits one
+  point rather than zero (`src/api/digital.zig`).
+- The release-version gate was red again: consumer-facing commits
+  landed after `## [0.13.1]` was cut with no later changelog entry.
+  `.version` is bumped past the last tag in the same commit as this
+  section, with the `TEST_VERSION` fallback and the SBOM regenerated to
+  match (`build.zig.zon`, `tests/test_utils.h`, `SBOM.cdx.json`).
+
+## [0.13.1] - 2026-12-12
+
+### Fixed
+
+- The compressor now hoists its in-place test out of the per-frame loop
+  (the comparison is constant over a block), and its envelope reset is
+  dropped as unreachable: the entry guard leaves the envelope finite, so
+  no frame can poison it (`src/engine/digital.zig`).
+- Loaded RIB providers are tracked as live on load, so a provider loaded
+  at an earlier, released provider's address still unloads on release
+  instead of leaking with its module loaded (`src/rib/provider.zig`).
+- `make check` now includes the cross-compile of every other
+  README-claimed target (`make cross-targets`, library only), the same
+  step CI ran inline, so a non-x86 break fails locally before a push;
+  and it refuses a dirty tree at the first step instead of after the
+  suites, since `check-repro` compares against `git archive HEAD`
+  (`Makefile`, `.github/workflows/ci.yml`).
+- The release-version gate was red again: consumer-facing commits
+  landed after `## [0.13.0]` was cut with no later changelog entry.
+  `.version` is bumped past the last tag in the same commit as this
+  section, with the `TEST_VERSION` fallback and the SBOM regenerated to
+  match (`build.zig.zon`, `tests/test_utils.h`, `SBOM.cdx.json`).
+- New samples and sequences start at the configured default volume
+  instead of a fixed level: a fresh or re-initialized sample reads
+  `DIG_DEFAULT_VOLUME` and a fresh sequence reads `MDI_DEFAULT_VOLUME`
+  (`9.x`: slot 23; pre-9.0 the `Pref` slots), so a preference set before
+  `AIL_init_sample` / sequence creation is heard, and `AIL_sequence_volume`
+  no longer reports a stale `1.0` before any set (`src/engine/digital.zig`,
+  `src/engine/midi.zig`, `src/root.zig`). At the seeded defaults (127) the
+  level is unchanged.
+- Discarded miniaudio playback failures are logged with their result and
+  description instead of being dropped: end-callback installs, stops and
+  restarts in sample load/reset and reverb/low-pass removal (a failed stop
+  now refuses the node removal, keeping the node installed under the
+  playing voice), and the low-pass restore path (`src/engine/digital.zig`,
+  `src/engine/input.zig`). Returned errors unchanged.
+- Truncated error strings no longer end mid-character: `scrubErrorCopy`
+  backs the cut off a split multi-byte UTF-8 sequence, and the soundfont
+  already-loaded check compares paths through the platform folding
+  (`fs_compat.pathEql`) like the sibling sites (`src/utils/logger.zig`,
+  `src/engine/midi.zig`).
+
+### Changed
+
+- The log configuration line names the build version beside
+  `mss_version` (`version {s}` from `build_options.version`), so two builds
+  at the same `-Dmss-version` are distinguishable in a support report, and a
+  malformed `SOURCE_DATE_EPOCH` is refused instead of parsed leniently
+  (`src/utils/logger.zig`, `scripts/gate_common.py`). Documentation of the
+  log format only on the logger side; no exported behaviour change.
+- The ceiling helpers (`claimSlot`/`releaseSlot`) live in
+  `src/utils/ceilings.zig` as the one definition every ceiling site shares,
+  re-exported from `src/root.zig` as before; `src/utils/list.zig` keeps only
+  the list edits. Internal only; no exported behaviour change.
+- Documentation corrections with no exported behaviour change: redbook play
+  takes millisecond offsets, the built-in filter's attachment is
+  internal-only (`AIL_set_sample_low_pass_cut_off` is the external path),
+  Bink audio naming, the soundbank lookup note, and the stale install /
+  test-count claims (`README.md`, `CONTRIBUTING.md`, `docs/API_STATUS.md`,
+  `docs/MSS_PLUGINS.md`, `docs/MSS_VERSION_HISTORY.md`, `src/api/miles.zig`,
+  `src/engine/soundbank.zig`).
+
 ## [0.13.0] - 2026-12-12
 
 ### Fixed
@@ -3392,7 +4963,48 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.38...HEAD
+[0.14.38]: https://github.com/maci0/openmiles/compare/v0.14.37...v0.14.38
+[0.14.37]: https://github.com/maci0/openmiles/compare/v0.14.36...v0.14.37
+[0.14.36]: https://github.com/maci0/openmiles/compare/v0.14.35...v0.14.36
+[0.14.35]: https://github.com/maci0/openmiles/compare/v0.14.34...v0.14.35
+[0.14.34]: https://github.com/maci0/openmiles/compare/v0.14.33...v0.14.34
+[0.14.33]: https://github.com/maci0/openmiles/compare/v0.14.32...v0.14.33
+[0.14.32]: https://github.com/maci0/openmiles/compare/v0.14.31...v0.14.32
+[0.14.31]: https://github.com/maci0/openmiles/compare/v0.14.30...v0.14.31
+[0.14.30]: https://github.com/maci0/openmiles/compare/v0.14.29...v0.14.30
+[0.14.29]: https://github.com/maci0/openmiles/compare/v0.14.28...v0.14.29
+[0.14.28]: https://github.com/maci0/openmiles/compare/v0.14.27...v0.14.28
+[0.14.27]: https://github.com/maci0/openmiles/compare/v0.14.26...v0.14.27
+[0.14.26]: https://github.com/maci0/openmiles/compare/v0.14.25...v0.14.26
+[0.14.25]: https://github.com/maci0/openmiles/compare/v0.14.24...v0.14.25
+[0.14.24]: https://github.com/maci0/openmiles/compare/v0.14.23...v0.14.24
+[0.14.23]: https://github.com/maci0/openmiles/compare/v0.14.22...v0.14.23
+[0.14.22]: https://github.com/maci0/openmiles/compare/v0.14.21...v0.14.22
+[0.14.21]: https://github.com/maci0/openmiles/compare/v0.14.20...v0.14.21
+[0.14.20]: https://github.com/maci0/openmiles/compare/v0.14.19...v0.14.20
+[0.14.19]: https://github.com/maci0/openmiles/compare/v0.14.18...v0.14.19
+[0.14.18]: https://github.com/maci0/openmiles/compare/v0.14.17...v0.14.18
+[0.14.17]: https://github.com/maci0/openmiles/compare/v0.14.16...v0.14.17
+[0.14.16]: https://github.com/maci0/openmiles/compare/v0.14.15...v0.14.16
+[0.14.15]: https://github.com/maci0/openmiles/compare/v0.14.14...v0.14.15
+[0.14.14]: https://github.com/maci0/openmiles/compare/v0.14.13...v0.14.14
+[0.14.13]: https://github.com/maci0/openmiles/compare/v0.14.12...v0.14.13
+[0.14.12]: https://github.com/maci0/openmiles/compare/v0.14.11...v0.14.12
+[0.14.11]: https://github.com/maci0/openmiles/compare/v0.14.10...v0.14.11
+[0.14.10]: https://github.com/maci0/openmiles/compare/v0.14.9...v0.14.10
+[0.14.9]: https://github.com/maci0/openmiles/compare/v0.14.8...v0.14.9
+[0.14.8]: https://github.com/maci0/openmiles/compare/v0.14.7...v0.14.8
+[0.14.7]: https://github.com/maci0/openmiles/compare/v0.14.6...v0.14.7
+[0.14.6]: https://github.com/maci0/openmiles/compare/v0.14.5...v0.14.6
+[0.14.5]: https://github.com/maci0/openmiles/compare/v0.14.4...v0.14.5
+[0.14.4]: https://github.com/maci0/openmiles/compare/v0.14.3...v0.14.4
+[0.14.3]: https://github.com/maci0/openmiles/compare/v0.14.2...v0.14.3
+[0.14.2]: https://github.com/maci0/openmiles/compare/v0.14.1...v0.14.2
+[0.14.1]: https://github.com/maci0/openmiles/compare/v0.14.0...v0.14.1
+[0.14.0]: https://github.com/maci0/openmiles/compare/v0.13.2...v0.14.0
+[0.13.2]: https://github.com/maci0/openmiles/compare/v0.13.1...v0.13.2
+[0.13.1]: https://github.com/maci0/openmiles/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/maci0/openmiles/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/maci0/openmiles/compare/v0.11.24...v0.12.0
 [0.11.24]: https://github.com/maci0/openmiles/compare/v0.11.23...v0.11.24

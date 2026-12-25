@@ -57,3 +57,31 @@ pub fn fillRandomNameBytes(buf: []u8) !void {
     sim_prng_mutex.unlock(io);
     try io.randomSecure(buf);
 }
+
+const testing = std.testing;
+
+test "seeded name bytes are deterministic and clearing restores entropy" {
+    // A simulation replay must invent the same names from the same seed; a
+    // test that reinstalls the same seed and gets different bytes proves
+    // the replay diverged (or the seed was silently dropped).
+    var a: [32]u8 = undefined;
+    var b: [32]u8 = undefined;
+    installSeed(0xC0FFEE);
+    defer clearSeed();
+    try testing.expect(isSeeded());
+    try fillRandomNameBytes(&a);
+    installSeed(0xC0FFEE);
+    try fillRandomNameBytes(&b);
+    try testing.expectEqualSlices(u8, &a, &b);
+    clearSeed();
+    try testing.expect(!isSeeded());
+    // Unseeded draws still fill (secure entropy path); only filled-ness is
+    // pinned here, since the bytes themselves are intentionally unpredictable.
+    var c: [32]u8 = @splat(0);
+    try fillRandomNameBytes(&c);
+    var any_nonzero = false;
+    for (c) |byte| if (byte != 0) {
+        any_nonzero = true;
+    };
+    try testing.expect(any_nonzero);
+}

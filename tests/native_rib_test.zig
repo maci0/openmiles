@@ -1,20 +1,42 @@
-//! Integration harness for dynamic-plugin discovery via dlopen (cannot run
-//! in static-musl `zig build test`). Scans ./plugins for mock "ASI digital
-//! audio engine" / "Input data type" (tests/mock_asi.c). Run from zig-out/bin
-//! after `zig build install-harness`.
-//! CLI (tests/test_utils.h): -h/--help and --version exit 0 on stdout; bad
-//! args exit 2 on stderr. Exit 0 pass, 1 check failed, 2 bad invocation.
+//! Integration harness for real dynamic-plugin discovery (the RIB dlopen path
+//! the `zig build test` binary cannot exercise: it is static-pie, so it cannot
+//! dlopen a plugin). Mirrors tests/rib_test.c: after scanning ./plugins, a
+//! provider must load and register the mock plugin's "ASI digital audio
+//! engine" with its "Input data type" token (tests/mock_asi.c), else exit
+//! non-zero. Run from zig-out/bin after `zig build install-harness` (a plain
+//! `zig build` installs only the library and header, plus the import
+//! library on Windows, so the plugin beside a stale executable stays stale
+//! until that step re-runs).
+//!
+//! CLI as in tests/test_utils.h: -h/--help prints usage on stdout, exit 0;
+//! --version prints the version on stdout, exit 0; an unknown option or
+//! surplus argument prints usage on stderr, exit 2. Report on stdout,
+//! run-stopping diagnostics on stderr. Exit status: 0 the run completed, 1 a
+//! check failed, 2 bad invocation.
 
 const std = @import("std");
 const builtin = @import("builtin");
 const build_options = @import("build_options");
 const openmiles = @import("openmiles");
 
+/// Set when any report write fails (a full disk, not the SIGPIPE case
+/// above, which kills the process first). `finish` maps it to exit 1 so a
+/// lost help, version, or PASSED line never reads as the declared 0 or 2.
+var write_failed = false;
+
 fn printTo(file: std.Io.File, comptime fmt: []const u8, args: anytype) void {
     var buf: [1024]u8 = undefined;
     var wb = std.Io.File.writerStreaming(file, openmiles.io, &buf);
-    wb.interface.print(fmt, args) catch {};
-    wb.interface.flush() catch {};
+    wb.interface.print(fmt, args) catch {
+        write_failed = true;
+    };
+    wb.interface.flush() catch {
+        write_failed = true;
+    };
+}
+
+fn finish(code: u8) u8 {
+    return if (write_failed) 1 else code;
 }
 
 // argv[0] in the Usage line, as in test_usage (test_utils.h), so the line
@@ -43,21 +65,19 @@ pub fn main(init: std.process.Init) !u8 {
     const args = init.minimal.args.toSlice(init.arena.allocator()) catch |err| {
         return fail("error: cannot read arguments ({t})\n", .{err});
     };
-    // -h/--help wins from any position (as in test_utils.h), so it runs
-    // before the positional check. `--version` answers only as the sole
-    // argument; a stray beside it is a bad invocation.
-    for (args[1..]) |arg| {
-        if (std.mem.eql(u8, arg, "--")) break;
-        if (std.mem.eql(u8, arg, "-h") or std.mem.eql(u8, arg, "--help")) {
-            usage(std.Io.File.stdout(), args[0]);
-            return 0;
-        }
+    // -h/--help and --version answer only as the sole argument (as in
+    // test_utils.h); beside any other token they are a bad invocation.
+    if (args.len == 2 and
+        (std.mem.eql(u8, args[1], "-h") or std.mem.eql(u8, args[1], "--help")))
+    {
+        usage(std.Io.File.stdout(), args[0]);
+        return finish(0);
     }
     if (args.len == 2 and std.mem.eql(u8, args[1], "--version")) {
         // build.zig.zon's .version via build_options, as in scripts/*.py:
         // one literal in the tree.
         printTo(std.Io.File.stdout(), "{s} {s}\n", .{ args[0], build_options.version });
-        return 0;
+        return finish(0);
     }
     var seen_dashdash = false;
     for (args[1..]) |arg| {
@@ -67,11 +87,15 @@ pub fn main(init: std.process.Init) !u8 {
         }
         if (!seen_dashdash and std.mem.eql(u8, arg, "--version")) {
             printTo(std.Io.File.stderr(), "error: --version takes no other arguments\n", .{});
+        } else if (!seen_dashdash and
+            (std.mem.eql(u8, arg, "-h") or std.mem.eql(u8, arg, "--help")))
+        {
+            printTo(std.Io.File.stderr(), "error: --help takes no other arguments\n", .{});
         } else {
             printTo(std.Io.File.stderr(), "error: unexpected argument: {s}\n", .{arg});
         }
         usage(std.Io.File.stderr(), args[0]);
-        return 2;
+        return finish(2);
     }
 
     const allocator = init.gpa;
@@ -96,7 +120,7 @@ pub fn main(init: std.process.Init) !u8 {
     }
     if (candidates == 0) {
         _ = fail("FAIL: no plugin candidates in ./plugins\n", .{});
-        return 1;
+        return finish(1);
     }
 
     printTo(std.Io.File.stdout(), "Scanning './plugins' for ASI providers (Native)...\n", .{});
@@ -122,10 +146,10 @@ pub fn main(init: std.process.Init) !u8 {
             const token = iface.tokenFor("Input data type") orelse continue;
             if (token != 0x1234) {
                 _ = fail("FAIL: 'Input data type' token is 0x{x}, expected 0x1234\n", .{token});
-                return 1;
+                return finish(1);
             }
             printTo(std.Io.File.stdout(), "PASSED: mock provider registered its interface\n", .{});
-            return 0;
+            return finish(0);
         }
     }
     if (driver.providers.items.len == 0) {
@@ -133,5 +157,5 @@ pub fn main(init: std.process.Init) !u8 {
     } else {
         _ = fail("FAIL: providers loaded but none registered 'ASI digital audio engine'\n", .{});
     }
-    return 1;
+    return finish(1);
 }

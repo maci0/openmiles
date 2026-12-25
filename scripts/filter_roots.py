@@ -24,9 +24,13 @@ the test binary of each root, `test-baseline` for both baseline
 binaries. A filter matching in no root prints nothing and exits 0, so
 the caller's build.zig no-match refusal stays the one failure.
 
-Usage: filter_roots.py FILTER [--targets] [--step STEM]
+With `--targets --notes`, it prints the steps first, then one line per
+binary the filter does NOT match in (the same zero-run notes as without
+`--targets`), so a filtered `make` run names the binary it skips
+instead of letting one summary count read as both binaries. The
+Makefile's filtered recipes pass both flags; a bare `--targets` keeps
+the old steps-only output for any other caller.
 
-Exit status: 0 answered, 1 a root file could not be read, 2 bad invocation.
 """
 
 import re
@@ -65,13 +69,25 @@ def _imports_of(path: Path) -> list[str]:
 
 
 def _is_path_import(relative: str) -> bool:
-    """True when an `@import` names a file beside its importer.
+    """Check whether an `@import` names a file beside its importer.
 
     Builtin imports ("std", "builtin") name no file; treating one as a
     missing listed file would fail every root closed. A path import
     that names a missing file still raises when read, failing closed.
     """
-    return "/" in relative or relative.endswith(".zig")
+    return "/" in relative or "\\" in relative or relative.endswith(".zig")
+
+
+def _join_import(base: Path, relative: str) -> Path:
+    r"""Join an import string to `base`, either separator spelling.
+
+    Zig spells import paths with `/` on every host, but a file edited on
+    Windows can carry `\\`; `Path / "engine\\\\asi.zig"` on POSIX is one
+    component naming no file, so the gate would miss the import (and
+    fail closed on a name that does exist). Normalize to `/` first:
+    `pathlib` splits on the host separator only.
+    """
+    return base / relative.replace("\\", "/")
 
 
 def root_files(root_file: Path) -> list[Path]:
@@ -97,7 +113,7 @@ def root_files(root_file: Path) -> list[Path]:
     for relative in _imports_of(root_file):
         if not _is_path_import(relative):
             continue
-        path = base / relative
+        path = _join_import(base, relative)
         if path.resolve() == root_file.resolve():
             continue
         add(path)
@@ -112,7 +128,7 @@ def root_files(root_file: Path) -> list[Path]:
     # files reach it through the openmiles module by name).
     hub = (ROOT / "src" / "root.zig").resolve()
     for path in files.copy():
-        if hub in {(path.parent / rel).resolve() for rel in _imports_of(path)}:
+        if hub in {_join_import(path.parent, rel).resolve() for rel in _imports_of(path)}:
             add(hub)
     return files
 
@@ -122,11 +138,11 @@ def _add_list_file_imports(path: Path, add: Callable[[Path], None]) -> None:
     for relative in _imports_of(path):
         if not _is_path_import(relative):
             continue
-        add(path.parent / relative)
+        add(_join_import(path.parent, relative))
 
 
 def _is_list_file(path: Path) -> bool:
-    """True for a file that is only a tuple of `@import`s (api_modules.zig).
+    """Check whether a file is only a tuple of `@import`s (api_modules.zig).
 
     Only called on files `_imports_of` already read, so an OSError here
     is the same unreadable file failing closed, not a "not a list file".
@@ -137,7 +153,7 @@ def _is_list_file(path: Path) -> bool:
 
 
 def root_matches(root_file: Path, needle: str) -> bool:
-    """True when a declared test name in this root's files contains needle.
+    """Check whether a declared test name in this root's files contains needle.
 
     An unreadable file raises: reading it as "no match" would print a
     false 0-run note for this root and could mask the only binary the
@@ -152,7 +168,7 @@ def root_matches(root_file: Path, needle: str) -> bool:
 
 
 def _roots_readable() -> bool:
-    """True when every root file reads; the caller names the failure."""
+    """Check whether every root file reads; the caller names the failure."""
     try:
         for root_file in (path for _, path in ROOTS):
             root_file.read_text(encoding="utf-8")
@@ -170,6 +186,16 @@ def _target_steps(step: str, matches: list[tuple[str, bool]]) -> list[str]:
     return [stem[binary] for binary, matched in matches if matched]
 
 
+def _print_notes(test_filter: str, matches: list[tuple[str, bool]]) -> None:
+    """Print the zero-run note for each binary the filter matched nothing in."""
+    for binary, matched in matches:
+        if not matched:
+            print(
+                f"note: filter '{test_filter}' matched no test in {binary} "
+                "(0 run there); the summary count is the other binary only"
+            )
+
+
 def main(argv: list[str] | None = None) -> int:
     """Print one line per binary the filter does not match in."""
     parser = gate_parser(
@@ -180,7 +206,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     if isinstance(parser, int):
         return parser
-    parser.usage = "%(prog)s [-h] [--version] filter"
+    parser.usage = "%(prog)s [-h] [--version] [--targets] [--step STEP] [--notes] filter"
     # Optional here so an unrecognized flag is named as the error; a required
     # positional makes argparse report the missing FILTER first and never
     # name the mistyped flag (`filter_roots.py --bogus`). The check below
@@ -198,9 +224,16 @@ def main(argv: list[str] | None = None) -> int:
         default="test",
         help="step stem to print with --targets: 'test' (default) or 'test-baseline'",
     )
+    parser.add_argument(
+        "--notes",
+        action="store_true",
+        help="with --targets, also print the zero-run note per non-matching binary",
+    )
     args = parser.parse_args(argv)
     if args.filter is None:
         parser.error("the following arguments are required: filter")
+    if args.notes and not args.targets:
+        parser.error("--notes needs --targets")
 
     if not _roots_readable():
         return 1
@@ -221,13 +254,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.targets:
         for step_name in _target_steps(args.step, matches):
             print(step_name)
-        return 0
-    for binary, matched in matches:
-        if not matched:
-            print(
-                f"note: filter '{args.filter}' matched no test in {binary} "
-                "(0 run there); the summary count is the other binary only"
-            )
+    if args.notes or not args.targets:
+        _print_notes(args.filter, matches)
     return 0
 
 

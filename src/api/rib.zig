@@ -12,7 +12,7 @@ const Provider = openmiles.Provider;
 
 pub fn RIB_alloc_provider_handle(module: *anyopaque) callconv(.c) ?*Provider {
     log("RIB_alloc_provider_handle(module={*})\n", .{module});
-    return Provider.init(openmiles.global_allocator) catch |err| {
+    return Provider.init(openmiles.global_allocator.*) catch |err| {
         log("RIB_alloc_provider_handle(module={*}): Provider.init failed ({any})\n", .{ module, err });
         openmiles.setLastError("Failed to allocate provider handle");
         return null;
@@ -29,15 +29,32 @@ pub fn RIB_free_provider_handle(provider_opt: ?*Provider) callconv(.c) void {
 }
 pub fn RIB_register_interface(provider_opt: ?*Provider, name: [*:0]const u8, count: i32, entries: ?*anyopaque) callconv(.c) void {
     const provider = provider_opt orelse return;
-    log("RIB_register_interface(provider={*}, name={s}, count={d}, entries={*})\n", .{ provider, name, count, entries });
-    _ = provider.registerInterface(std.mem.span(name), count, entries) catch |err| {
+    // Bound the plugin's name read as in provider.zig's callback: an
+    // unterminated name refuses here instead of driving `std.mem.span`
+    // past the module's data (and the failure line below must not re-read it).
+    const z_name = openmiles.boundedPluginString(name, openmiles.max_interface_name_bytes) orelse {
+        log("RIB_register_interface(provider={*}, name=<unterminated>, count={d}, entries={*})\n", .{ provider, count, entries });
+        openmiles.setLastError("RIB_register_interface: interface name is unterminated");
+        return;
+    };
+    log("RIB_register_interface(provider={*}, name={s}, count={d}, entries={*})\n", .{ provider, z_name, count, entries });
+    _ = provider.registerInterface(z_name, count, entries) catch |err| {
         log("RIB_register_interface: failed: {any}\n", .{err});
+        // The void ABI has no return channel; AIL_last_error is the signal a
+        // plugin that queries it after registering gets, as on its other
+        // failures. Without it a refused registration reads as success and
+        // later enumeration silently misses the interface.
+        openmiles.setLastErrorFmt("RIB_register_interface: failed to register '{s}' ({any})", .{ z_name, err });
     };
 }
 pub fn RIB_unregister_interface(provider_opt: ?*Provider, name: [*:0]const u8, count: i32, entries: *anyopaque) callconv(.c) void {
     const provider = provider_opt orelse return;
-    log("RIB_unregister_interface(provider={*}, name={s}, count={d}, entries={*})\n", .{ provider, name, count, entries });
-    provider.unregisterInterface(std.mem.span(name));
+    const z_name = openmiles.boundedPluginString(name, openmiles.max_interface_name_bytes) orelse {
+        log("RIB_unregister_interface(provider={*}, name=<unterminated>, count={d}, entries={*})\n", .{ provider, count, entries });
+        return;
+    };
+    log("RIB_unregister_interface(provider={*}, name={s}, count={d}, entries={*})\n", .{ provider, z_name, count, entries });
+    provider.unregisterInterface(z_name);
 }
 pub fn RIB_provider_library_handle() callconv(.winapi) ?*anyopaque {
     log("RIB_provider_library_handle()\n", .{});
@@ -45,7 +62,10 @@ pub fn RIB_provider_library_handle() callconv(.winapi) ?*anyopaque {
     return @ptrCast(openmiles.startupProvider());
 }
 pub fn RIB_load_application_providers(dir: [*:0]const u8) callconv(.winapi) i32 {
-    const dir_str = std.mem.span(dir);
+    const dir_str = openmiles.boundedPluginString(dir, std.fs.max_path_bytes) orelse {
+        log("RIB_load_application_providers(dir=<unterminated>)\n", .{});
+        return 0;
+    };
     log("RIB_load_application_providers(dir={s})\n", .{dir_str});
     // Return the count, including 0 for no .asi, so callers can fall back
     // to their own codec search.
@@ -53,11 +73,17 @@ pub fn RIB_load_application_providers(dir: [*:0]const u8) callconv(.winapi) i32 
     return if (count > 0) count else 0;
 }
 pub fn RIB_enumerate_providers(name: [*:0]const u8, next: ?*?*anyopaque, handle: ?*?*Provider) callconv(.winapi) i32 {
-    const iface_name = std.mem.span(name);
+    const iface_name = openmiles.boundedPluginString(name, openmiles.max_interface_name_bytes) orelse {
+        log("RIB_enumerate_providers(name=<unterminated>, next={*}, handle={*})\n", .{ next, handle });
+        if (next) |n| n.* = null;
+        if (handle) |h| h.* = null;
+        return 0;
+    };
     log("RIB_enumerate_providers(name='{s}', next={*}, handle={*})\n", .{ iface_name, next, handle });
 
-    // next.* encodes cursor position: null means start, otherwise (last_returned_index + 1).
-    var cursor: usize = if (next) |n| if (n.*) |v| @intFromPtr(v) else 0 else 0;
+    // next.* encodes cursor position: null or MSS_FIRST means start,
+    // otherwise (last_returned_index + 1).
+    var cursor: usize = if (next) |n| openmiles.enumCursorIndex(n.*) else 0;
 
     // Indexed through the provider lock, not the backing slice, which a
     // concurrent scan's append could realloc mid-walk.
@@ -72,7 +98,7 @@ pub fn RIB_enumerate_providers(name: [*:0]const u8, next: ?*?*anyopaque, handle:
             openmiles.getProviderAt(cursor - global_base) orelse break;
 
         const has_iface = for (p.interfaces.items) |iface| {
-            if (std.mem.eql(u8, iface.name, iface_name)) break true;
+            if (openmiles.textkey.eqlFolded(iface.name, iface_name)) break true;
         } else false;
 
         if (has_iface) {
@@ -88,15 +114,18 @@ pub fn RIB_enumerate_providers(name: [*:0]const u8, next: ?*?*anyopaque, handle:
 }
 pub fn RIB_request_interface(provider_opt: ?*Provider, name: [*:0]const u8, count: i32, entries: *anyopaque) callconv(.c) i32 {
     const provider = provider_opt orelse return 0;
-    log("RIB_request_interface(provider={*}, name={s}, count={d}, entries={*})\n", .{ provider, name, count, entries });
-    const iface_name = std.mem.span(name);
+    const iface_name = openmiles.boundedPluginString(name, openmiles.max_interface_name_bytes) orelse {
+        log("RIB_request_interface(provider={*}, name=<unterminated>, count={d}, entries={*})\n", .{ provider, count, entries });
+        return 0;
+    };
+    log("RIB_request_interface(provider={*}, name={s}, count={d}, entries={*})\n", .{ provider, iface_name, count, entries });
     const dest: [*]openmiles.RIB_INTERFACE_ENTRY = @ptrCast(@alignCast(entries));
     const n: usize = @intCast(@max(0, count));
 
     for (provider.interfaces.items) |iface| {
-        if (std.mem.eql(u8, iface.name, iface_name)) {
+        if (openmiles.textkey.eqlFolded(iface.name, iface_name)) {
             for (dest[0..n]) |*entry| {
-                const ename = std.mem.span(entry.name);
+                const ename = openmiles.boundedPluginString(entry.name, openmiles.max_interface_name_bytes) orelse continue;
                 if (iface.tokenFor(ename)) |tok| {
                     entry.token = tok;
                 }
@@ -106,7 +135,7 @@ pub fn RIB_request_interface(provider_opt: ?*Provider, name: [*:0]const u8, coun
     }
 
     // Fallback: "ASI codec" on any provider returns the built-in table.
-    if (std.mem.eql(u8, iface_name, "ASI codec")) {
+    if (openmiles.textkey.eqlFolded(iface_name, "ASI codec")) {
         const src = openmiles.get_ASI_INTERFACE();
         const limit = @min(n, src.len);
         for (src[0..limit], 0..) |entry, i| {
@@ -128,8 +157,14 @@ fn findFirstProvider(name: [*:0]const u8) ?*Provider {
 }
 
 pub fn RIB_find_files_provider(name: [*:0]const u8, property: [*:0]const u8, filename: [*:0]const u8, search_dir: [*:0]const u8, file_ext: [*:0]const u8) callconv(.winapi) ?*Provider {
-    log("RIB_find_files_provider(name='{s}', property='{s}', filename='{s}', search_dir='{s}', file_ext='{s}')\n", .{ std.mem.span(name), std.mem.span(property), std.mem.span(filename), std.mem.span(search_dir), std.mem.span(file_ext) });
-    return findFirstProvider(name);
+    const bound = openmiles.max_interface_name_bytes;
+    const n = openmiles.boundedPluginString(name, bound);
+    const p = openmiles.boundedPluginString(property, bound);
+    const f = openmiles.boundedPluginString(filename, bound);
+    const s = openmiles.boundedPluginString(search_dir, bound);
+    const e = openmiles.boundedPluginString(file_ext, bound);
+    log("RIB_find_files_provider(name='{s}', property='{s}', filename='{s}', search_dir='{s}', file_ext='{s}')\n", .{ n orelse "<unterminated>", p orelse "<unterminated>", f orelse "<unterminated>", s orelse "<unterminated>", e orelse "<unterminated>" });
+    return if (n != null) findFirstProvider(name) else null;
 }
 /// GetTempPathW writes at most MAX_PATH UTF-16 units, terminating NUL included;
 /// the UTF-8 form of a path that long needs up to three bytes per unit.
@@ -214,22 +249,43 @@ fn tempDir(buf: []u8) ?[]const u8 {
             return null;
         };
     }
-    // TMPDIR per POSIX; the caller falls back to the game directory (the cwd
+    // TMPDIR per POSIX, /tmp when unset (the P_tmpdir default every POSIX
+    // libc defines); the caller falls back to the game directory (the cwd
     // under Wine). A set but unusable TMPDIR is reported, or the operator
-    // never learns why the image landed in the game directory.
-    const tmp = std.c.getenv("TMPDIR") orelse return null;
-    return configuredTempDir(std.mem.span(@as([*:0]const u8, tmp)), buf);
+    // never learns why the image landed in the game directory. Unset keeps
+    // the silent /tmp default, so there is nothing misconfigured to report.
+    // A set empty TMPDIR is not the default case: it is reported and refused
+    // below, not silently replaced by /tmp.
+    const tmp = std.c.getenv("TMPDIR") orelse {
+        if (buf.len <= "/tmp".len) {
+            reportTempDir("the platform temporary directory", "is too long to use");
+            return null;
+        }
+        @memcpy(buf[0.."/tmp".len], "/tmp");
+        return appendSeparator(buf, buf[0.."/tmp".len]);
+    };
+    const tmp_slice = openmiles.boundedCString(@ptrCast(tmp), std.fs.max_path_bytes) orelse {
+        reportTempDir("TMPDIR", "is too long to use");
+        return null;
+    };
+    return configuredTempDir(tmp_slice, buf);
 }
 
 /// Validate a configured temp directory and copy it into `buf` with a trailing
 /// separator, or report the rejection and return null. Separate from tempDir
 /// so tests need not write the shared process environment.
 fn configuredTempDir(dir: []const u8, buf: []u8) ?[]const u8 {
-    if (dir.len == 0) {
+    // Surrounding whitespace is trimmed, as for OPENMILES_DEBUG: a launcher
+    // that pads its exports must not send the image to the game directory
+    // with an "is not an absolute path" report for a value that is absolute
+    // once trimmed. Whitespace-only is the same broken export as empty
+    // (a launcher padding `TMPDIR=`), reported, not a relative path below.
+    const trimmed = wide.trimUnicodeSpace(dir);
+    if (trimmed.len == 0) {
         reportTempDir("TMPDIR", "is empty");
         return null;
     }
-    if (dir.len > buf.len - 2) {
+    if (trimmed.len > buf.len - 2) {
         reportTempDir("TMPDIR", "is too long to use");
         return null;
     }
@@ -238,15 +294,15 @@ fn configuredTempDir(dir: []const u8, buf: []u8) ?[]const u8 {
     // isAbsolute accepts a rooted "/tmp", which names the current drive's
     // root, so only drive-absolute and UNC forms count.
     const anchored = if (builtin.os.tag == .windows) blk: {
-        const kind = std.fs.path.getWin32PathType(u8, dir);
+        const kind = std.fs.path.getWin32PathType(u8, trimmed);
         break :blk kind == .drive_absolute or kind == .unc_absolute;
-    } else std.fs.path.isAbsolute(dir);
+    } else std.fs.path.isAbsolute(trimmed);
     if (!anchored) {
         reportTempDir("TMPDIR", "is not an absolute path");
         return null;
     }
-    @memcpy(buf[0..dir.len], dir);
-    return appendSeparator(buf, buf[0..dir.len]);
+    @memcpy(buf[0..trimmed.len], trimmed);
+    return appendSeparator(buf, buf[0..trimmed.len]);
 }
 
 /// stderr, not log(): the log is off by default, and a misconfigured TMPDIR is
@@ -345,6 +401,31 @@ fn freshTempImageId() !u64 {
     return std.mem.readInt(u64, &id_bytes, .little);
 }
 
+/// Redraw `id`: false (and the error surfaced) on entropy failure, so the
+/// caller fails closed instead of naming the image predictably.
+fn redrawTempImageId(id: *u64) bool {
+    id.* = freshTempImageId() catch |err| {
+        log("AIL_open_ASI_provider: no entropy for temp file name: {any}\n", .{err});
+        openmiles.setLastError("No entropy available for ASI temp file name");
+        return false;
+    };
+    return true;
+}
+
+/// Format the temp-image path, or fail closed. Both arms share one error
+/// arm: the format differs only in the prefix (temp dir, or `./`).
+fn formatTempPath(path_buf: []u8, in_tmp_dir: bool, tmp_dir: ?[]const u8, id: u64) ?[:0]const u8 {
+    const printed = if (in_tmp_dir)
+        std.fmt.bufPrintSentinel(path_buf, "{s}om_asi_{x:016}.dll", .{ tmp_dir.?, id }, 0)
+    else
+        std.fmt.bufPrintSentinel(path_buf, ".{c}om_asi_{x:016}.dll", .{ std.fs.path.sep, id }, 0);
+    return printed catch |err| {
+        log("AIL_open_ASI_provider: cannot format temp path: {any}\n", .{err});
+        openmiles.setLastError("Failed to format temp path for ASI provider");
+        return null;
+    };
+}
+
 /// Whether `name` is one this module writes, so the sweep never takes a
 /// game's own file for an orphan.
 pub fn isTempImageName(name: []const u8) bool {
@@ -414,28 +495,18 @@ pub fn AIL_open_ASI_provider(buffer: *const anyopaque, size: u32) callconv(.wina
     var created: ?std.Io.File = null;
     // No entropy, no unpredictable name: fail closed. Under simulation the
     // draw comes from the run's seed, so the name replays with the run.
-    var id_bytes: [8]u8 = undefined;
-    openmiles.randomNameBytes(&id_bytes) catch |err| {
+    var id: u64 = freshTempImageId() catch |err| {
         log("AIL_open_ASI_provider: no entropy for temp file name: {any}\n", .{err});
         openmiles.setLastError("No entropy available for ASI temp file name");
         return null;
     };
-    var id = std.mem.readInt(u64, &id_bytes, .little);
     const name_attempts = 4;
     for (0..name_attempts) |_| {
         // Bounded: a directory where every candidate is taken (pre-created
         // files, a stub filesystem) must reach the "no free temp name" report.
         var occupied: u32 = 0;
         while (true) {
-            path = if (in_tmp_dir) std.fmt.bufPrintSentinel(&path_buf, "{s}om_asi_{x:016}.dll", .{ tmp_dir.?, id }, 0) catch |err| {
-                log("AIL_open_ASI_provider: cannot format temp path: {any}\n", .{err});
-                openmiles.setLastError("Failed to format temp path for ASI provider");
-                return null;
-            } else std.fmt.bufPrintSentinel(&path_buf, ".{c}om_asi_{x:016}.dll", .{ std.fs.path.sep, id }, 0) catch |err| {
-                log("AIL_open_ASI_provider: cannot format temp path: {any}\n", .{err});
-                openmiles.setLastError("Failed to format temp path for ASI provider");
-                return null;
-            };
+            path = formatTempPath(&path_buf, in_tmp_dir, tmp_dir, id) orelse return null;
             if (!in_tmp_dir) break;
             if (openmiles.fs_compat.createFileAbsolute(io, path, .{ .exclusive = true, .permissions = temp_image_permissions })) |f| {
                 created = f;
@@ -450,18 +521,10 @@ pub fn AIL_open_ASI_provider(buffer: *const anyopaque, size: u32) callconv(.wina
                         in_tmp_dir = false;
                         // The fallback create uses `path` as-is; a stale temp
                         // path would land back in the exhausted directory.
-                        path = std.fmt.bufPrintSentinel(&path_buf, ".{c}om_asi_{x:016}.dll", .{ std.fs.path.sep, id }, 0) catch |err| {
-                            log("AIL_open_ASI_provider: cannot format temp path: {any}\n", .{err});
-                            openmiles.setLastError("Failed to format temp path for ASI provider");
-                            return null;
-                        };
+                        path = formatTempPath(&path_buf, false, null, id) orelse return null;
                         break;
                     }
-                    id = freshTempImageId() catch |err| {
-                        log("AIL_open_ASI_provider: no entropy for temp file name: {any}\n", .{err});
-                        openmiles.setLastError("No entropy available for ASI temp file name");
-                        return null;
-                    };
+                    if (!redrawTempImageId(&id)) return null;
                     continue;
                 },
                 else => {
@@ -481,11 +544,7 @@ pub fn AIL_open_ASI_provider(buffer: *const anyopaque, size: u32) callconv(.wina
             break;
         } else |cwd_err| switch (cwd_err) {
             error.PathAlreadyExists => {
-                id = freshTempImageId() catch |err| {
-                    log("AIL_open_ASI_provider: no entropy for temp file name: {any}\n", .{err});
-                    openmiles.setLastError("No entropy available for ASI temp file name");
-                    return null;
-                };
+                if (!redrawTempImageId(&id)) return null;
                 continue;
             },
             else => {
@@ -520,13 +579,13 @@ pub fn AIL_open_ASI_provider(buffer: *const anyopaque, size: u32) callconv(.wina
     // Load (runs the DLL's RIB_Main). On success the Provider owns the temp
     // image and deletes it on release, after unload: Windows cannot delete a
     // loaded DLL.
-    const p = openmiles.Provider.load(openmiles.global_allocator, path) catch |err| {
+    const p = openmiles.Provider.load(openmiles.global_allocator.*, path) catch |err| {
         log("AIL_open_ASI_provider: loading '{s}' failed ({any})\n", .{ path, err });
         deleteTempImage(path);
         openmiles.setLastError("Failed to load ASI provider image");
         return null;
     };
-    p.temp_path = openmiles.global_allocator.dupeSentinel(u8, path, 0) catch |err| {
+    p.temp_path = openmiles.global_allocator.*.dupeSentinel(u8, path, 0) catch |err| {
         // Unrecorded, the temp image could never be deleted: fail the open.
         log("AIL_open_ASI_provider: cannot record temp path '{s}' ({any})\n", .{ path, err });
         p.deinit();
@@ -556,8 +615,11 @@ pub fn AIL_close_ASI_provider(provider_opt: ?*Provider) callconv(.winapi) void {
 }
 pub fn AIL_ASI_provider_attribute(provider_opt: ?*Provider, name: [*:0]const u8) callconv(.winapi) ?*anyopaque {
     const provider = provider_opt orelse return null;
-    log("AIL_ASI_provider_attribute(provider={*}, name={s})\n", .{ provider, name });
-    const attr_name = std.mem.span(name);
+    const attr_name = openmiles.boundedPluginString(name, openmiles.max_interface_name_bytes) orelse {
+        log("AIL_ASI_provider_attribute(provider={*}, name=<unterminated>)\n", .{provider});
+        return null;
+    };
+    log("AIL_ASI_provider_attribute(provider={*}, name={s})\n", .{ provider, attr_name });
     for (provider.interfaces.items) |iface| {
         if (iface.tokenFor(attr_name)) |token| return @ptrFromInt(token);
     }
@@ -572,11 +634,19 @@ pub fn RIB_error() callconv(.c) [*:0]const u8 {
     return snap;
 }
 pub fn RIB_find_file_provider(name: [*:0]const u8, property: [*:0]const u8, filename: [*:0]const u8) callconv(.c) ?*Provider {
-    log("RIB_find_file_provider(name='{s}', property='{s}', filename='{s}')\n", .{ std.mem.span(name), std.mem.span(property), std.mem.span(filename) });
-    return findFirstProvider(name);
+    const bound = openmiles.max_interface_name_bytes;
+    const n = openmiles.boundedPluginString(name, bound);
+    const p = openmiles.boundedPluginString(property, bound);
+    const f = openmiles.boundedPluginString(filename, bound);
+    log("RIB_find_file_provider(name='{s}', property='{s}', filename='{s}')\n", .{ n orelse "<unterminated>", p orelse "<unterminated>", f orelse "<unterminated>" });
+    return if (n != null) findFirstProvider(name) else null;
 }
 pub fn RIB_load_provider_library(path: [*:0]const u8) callconv(.c) ?*Provider {
-    const span_path = std.mem.span(path);
+    const span_path = openmiles.boundedPluginString(path, std.fs.max_path_bytes) orelse {
+        log("RIB_load_provider_library: refusing <unterminated path>: not an anchored .asi/.m3d/.flt path\n", .{});
+        openmiles.setLastError("Failed to load provider library");
+        return null;
+    };
     // Loads code from a game-supplied path with no scan, so apply the scan's
     // gate: a plugin extension on the basename, no `..` segment or NTFS
     // stream that would make the loaded file differ from the named one, and
@@ -591,7 +661,7 @@ pub fn RIB_load_provider_library(path: [*:0]const u8) callconv(.c) ?*Provider {
         log("RIB_load_provider_library: '{s}' is already loaded; returning the loaded provider\n", .{span_path});
         return existing;
     }
-    const p = openmiles.Provider.load(openmiles.global_allocator, span_path) catch |err| {
+    const p = openmiles.Provider.load(openmiles.global_allocator.*, span_path) catch |err| {
         log("RIB_load_provider_library: loading '{s}' failed ({any})\n", .{ span_path, err });
         openmiles.setLastError("Failed to load provider library");
         return null;
@@ -619,10 +689,12 @@ pub fn RIB_free_provider_library(provider_opt: ?*Provider) callconv(.c) void {
 }
 pub fn RIB_request_interface_entry(provider_opt: ?*Provider, name: [*:0]const u8, entry_type: u32, entry_name: [*:0]const u8, token: ?*usize) callconv(.c) i32 {
     const provider = provider_opt orelse return 0;
+    const iface_name = openmiles.boundedPluginString(name, openmiles.max_interface_name_bytes) orelse return 0;
+    const entry_str = openmiles.boundedPluginString(entry_name, openmiles.max_interface_name_bytes) orelse return 0;
     const want: openmiles.RIB_ENTRY_TYPE = openmiles.entryTypeFromWire(entry_type);
     for (provider.interfaces.items) |iface| {
-        if (!std.mem.eql(u8, iface.name, std.mem.span(name))) continue;
-        if (iface.tokenForType(std.mem.span(entry_name), want)) |tok| {
+        if (!openmiles.textkey.eqlFolded(iface.name, iface_name)) continue;
+        if (iface.tokenForType(entry_str, want)) |tok| {
             if (token) |t| t.* = tok;
             return 1;
         }
@@ -634,14 +706,14 @@ pub fn RIB_request_interface_entry(provider_opt: ?*Provider, name: [*:0]const u8
 // Iterates the named interface's entries, filling `dest` with each entry.
 pub fn RIB_enumerate_interface(provider_opt: ?*Provider, name: [*:0]const u8, entry_type: u32, next: *?*anyopaque, dest: *openmiles.RIB_INTERFACE_ENTRY) callconv(.c) i32 {
     const provider = provider_opt orelse return 0;
-    const iface_name = std.mem.span(name);
+    const iface_name = openmiles.boundedPluginString(name, openmiles.max_interface_name_bytes) orelse return 0;
     const want: openmiles.RIB_ENTRY_TYPE = openmiles.entryTypeFromWire(entry_type);
     for (provider.interfaces.items) |iface| {
-        if (!std.mem.eql(u8, iface.name, iface_name)) continue;
+        if (!openmiles.textkey.eqlFolded(iface.name, iface_name)) continue;
         // The cursor counts entries of the requested type in registration
         // order. Records carry their registered subtype, which
         // RIB_type_string needs.
-        const start: usize = if (next.*) |v| @intFromPtr(v) else 0;
+        const start: usize = openmiles.enumCursorIndex(next.*);
         var seen: usize = 0;
         for (iface.order.items) |entry| {
             if (entry.entry_type != want) continue;
@@ -673,21 +745,39 @@ threadlocal var type_string_buf: [256]u8 = undefined;
 pub fn RIB_type_string(data: ?*const anyopaque, subtype: u32) callconv(.c) [*:0]const u8 {
     const d = data orelse return "";
     const st = subtype & ~@as(u32, 0x80000000);
+    const t = openmiles.RIB_DATA_SUBTYPE;
     const slice: []const u8 = switch (st) {
-        2 => std.fmt.bufPrint(&type_string_buf, "0x{X}", .{@as(*align(1) const i32, @ptrCast(d)).*}) catch {
+        @backingInt(t.RIB_HEX) => std.fmt.bufPrint(&type_string_buf, "0x{X}", .{@as(*align(1) const i32, @ptrCast(d)).*}) catch {
             log("RIB_type_string: cannot format subtype {d}; returning an empty string\n", .{st});
             return "";
         },
-        3 => std.fmt.bufPrint(&type_string_buf, "{d:.1}", .{@as(*align(1) const f32, @ptrCast(d)).*}) catch {
+        @backingInt(t.RIB_FLOAT) => std.fmt.bufPrint(&type_string_buf, "{d:.1}", .{@as(*align(1) const f32, @ptrCast(d)).*}) catch {
             log("RIB_type_string: cannot format subtype {d}; returning an empty string\n", .{st});
             return "";
         },
-        4 => std.fmt.bufPrint(&type_string_buf, "{d:.1}%", .{@as(*align(1) const f32, @ptrCast(d)).*}) catch {
+        @backingInt(t.RIB_PERCENT) => std.fmt.bufPrint(&type_string_buf, "{d:.1}%", .{@as(*align(1) const f32, @ptrCast(d)).*}) catch {
             log("RIB_type_string: cannot format subtype {d}; returning an empty string\n", .{st});
             return "";
         },
-        5 => if (@as(*align(1) const i32, @ptrCast(d)).* != 0) "True" else "False",
-        6 => return @as(*align(1) const [*:0]const u8, @ptrCast(d)).*,
+        @backingInt(t.RIB_BOOL) => if (@as(*align(1) const i32, @ptrCast(d)).* != 0) "True" else "False",
+        @backingInt(t.RIB_STRING) => blk: {
+            // `*data` is a char const*: read it bounded and copy into the
+            // result buffer like every other subtype. Returning the
+            // caller's pointer would hand back an unterminated buffer
+            // verbatim, and the caller's own string read (strcmp, span)
+            // then scans past its allocation: a data file naming no
+            // terminator in reach faults or leaks adjacent memory.
+            const str_ptr = @as(*align(1) const ?[*:0]const u8, @ptrCast(d)).*;
+            if (str_ptr == null) break :blk "";
+            const bounded = openmiles.boundedCString(str_ptr.?, type_string_buf.len) orelse {
+                log("RIB_type_string: string has no terminator within {d} bytes; returning an empty string\n", .{type_string_buf.len});
+                break :blk "";
+            };
+            const n = @min(bounded.len, type_string_buf.len - 1);
+            @memcpy(type_string_buf[0..n], bounded[0..n]);
+            type_string_buf[n] = 0;
+            return @ptrCast(&type_string_buf);
+        },
         else => std.fmt.bufPrint(&type_string_buf, "{d}", .{@as(*align(1) const i32, @ptrCast(d)).*}) catch {
             log("RIB_type_string: cannot format subtype {d}; returning an empty string\n", .{st});
             return "";
@@ -734,12 +824,22 @@ pub fn RIB_set_provider_user_data(provider_opt: ?*Provider, index: u32, value: u
     if (index < openmiles.user_data_slots) provider.user_data[index].store(value, .release);
 }
 pub fn RIB_find_file_dec_provider(name: [*:0]const u8, property: [*:0]const u8, filename: [*:0]const u8, search_dir: [*:0]const u8, file_ext: [*:0]const u8) callconv(.winapi) ?*Provider {
-    log("RIB_find_file_dec_provider(name='{s}', property='{s}', filename='{s}', search_dir='{s}', file_ext='{s}')\n", .{ std.mem.span(name), std.mem.span(property), std.mem.span(filename), std.mem.span(search_dir), std.mem.span(file_ext) });
-    return findFirstProvider(name);
+    const bound = openmiles.max_interface_name_bytes;
+    const n = openmiles.boundedPluginString(name, bound);
+    const p = openmiles.boundedPluginString(property, bound);
+    const f = openmiles.boundedPluginString(filename, bound);
+    const s = openmiles.boundedPluginString(search_dir, bound);
+    const e = openmiles.boundedPluginString(file_ext, bound);
+    log("RIB_find_file_dec_provider(name='{s}', property='{s}', filename='{s}', search_dir='{s}', file_ext='{s}')\n", .{ n orelse "<unterminated>", p orelse "<unterminated>", f orelse "<unterminated>", s orelse "<unterminated>", e orelse "<unterminated>" });
+    return if (n != null) findFirstProvider(name) else null;
 }
 pub fn RIB_find_provider(name: [*:0]const u8, property: [*:0]const u8, value: [*:0]const u8) callconv(.winapi) ?*Provider {
-    log("RIB_find_provider(name='{s}', property='{s}', value='{s}')\n", .{ std.mem.span(name), std.mem.span(property), std.mem.span(value) });
-    return findFirstProvider(name);
+    const bound = openmiles.max_interface_name_bytes;
+    const n = openmiles.boundedPluginString(name, bound);
+    const p = openmiles.boundedPluginString(property, bound);
+    const v = openmiles.boundedPluginString(value, bound);
+    log("RIB_find_provider(name='{s}', property='{s}', value='{s}')\n", .{ n orelse "<unterminated>", p orelse "<unterminated>", v orelse "<unterminated>" });
+    return if (n != null) findFirstProvider(name) else null;
 }
 // Real MSS: AIL_request_EOB_ASI_reset(HSAMPLE S, U32 buff_num, S32 new_stream_position) @12.
 pub fn AIL_request_EOB_ASI_reset(s_opt: ?*Sample, buff_num: u32, new_stream_position: i32) callconv(.winapi) void {
@@ -756,20 +856,6 @@ pub fn AIL_request_EOB_ASI_reset(s_opt: ?*Sample, buff_num: u32, new_stream_posi
         s.is_done.store(false, .release);
     }
 }
-/// Hand `bytes` to the caller as a malloc'd buffer (free with
-/// AIL_mem_free_lock). Returns 0 if the allocation fails.
-fn adoptBytesOut(bytes: []const u8, out: ?*?*anyopaque, out_size: ?*u32, err_msg: []const u8) i32 {
-    if (out) |pp| {
-        const buf: [*]u8 = @ptrCast(std.c.malloc(bytes.len) orelse {
-            openmiles.setLastError(err_msg);
-            return 0;
-        });
-        @memcpy(buf[0..bytes.len], bytes);
-        pp.* = buf;
-    }
-    if (out_size) |p| p.* = @intCast(bytes.len);
-    return 1;
-}
 /// Malloc `payload_len + 44` bytes for a PCM WAV the caller fills in place
 /// (header, then payload) so the payload is copied once instead of decoded,
 /// re-wrapped, and malloc-copied. Publishes nothing: the caller sets `out`
@@ -777,6 +863,12 @@ fn adoptBytesOut(bytes: []const u8, out: ?*?*anyopaque, out_size: ?*u32, err_msg
 /// hands out a buffer it then frees. Returns null after setting `err_msg`
 /// on allocation failure. The caller frees with AIL_mem_free_lock.
 fn mallocPcmWavOut(payload_len: usize, err_msg: []const u8) ?[*]u8 {
+    // Pair the header add with the digital.zig twin's bound: refuse a total
+    // past the file-load ceiling or u32, instead of wrapping `total`.
+    if (payload_len > std.math.maxInt(u32) - 44 or @as(u64, @intCast(payload_len)) + 44 > openmiles.max_file_load_bytes) {
+        openmiles.setLastError(err_msg);
+        return null;
+    }
     const total = payload_len + 44;
     const buf: [*]u8 = @ptrCast(std.c.malloc(total) orelse {
         openmiles.setLastError(err_msg);
@@ -802,22 +894,42 @@ pub fn AIL_compress_ASI(info_opt: ?*const openmiles.AILSOUNDINFO, ext: ?[*:0]con
         return 0;
     }
     const channels: u16 = @intCast(@max(1, @min(2, info.channels)));
-    const pcm: [*]const i16 = @ptrCast(@alignCast(info.data_ptr.?));
-    const total_per_ch: usize = @as(usize, info.data_len) / (@as(usize, channels) * 2);
+    // Caller buffer is byte data: copyLePcm16Owned reads it little-endian
+    // without aligning to an i16 pointer (see audio_encoding).
+    const total_samples: usize = @as(usize, info.data_len) / 2;
+    const pcm_owned = openmiles.copyLePcm16Owned(openmiles.global_allocator.*, info.data_ptr.?, total_samples, openmiles.max_file_load_bytes) orelse {
+        // copyLePcm16Owned already logged an allocation failure; an
+        // oversize refusal logs nothing, so name it here too.
+        log("AIL_compress_ASI: cannot copy {d} samples ({d} bytes)\n", .{ total_samples, info.data_len });
+        openmiles.setLastError(if (total_samples > openmiles.max_file_load_bytes / 2) "AIL_compress_ASI: source exceeds the size limit" else "AIL_compress_ASI: out of memory");
+        return 0;
+    };
+    defer openmiles.global_allocator.*.free(pcm_owned);
+    const pcm: [*]const i16 = pcm_owned.ptr;
+    const total_per_ch: usize = total_samples / @as(usize, channels);
     // Under one frame, buildAdpcmWav returns a header-only image that would
     // be reported as success.
     if (total_per_ch == 0) {
         openmiles.setLastError("AIL_compress_ASI: source holds less than one sample frame");
         return 0;
     }
-    const wav = openmiles.buildAdpcmWav(openmiles.global_allocator, pcm, total_per_ch, channels, info.rate) catch |err| {
+    const wav = openmiles.buildAdpcmWav(openmiles.global_allocator.*, pcm, total_per_ch, channels, info.rate) catch |err| {
         log("AIL_compress_ASI: encoding {d} samples failed ({any})\n", .{ total_per_ch, err });
         openmiles.setLastError("AIL_compress_ASI: cannot encode the PCM source");
         return 0;
     };
-    defer openmiles.global_allocator.free(wav);
+    defer openmiles.global_allocator.*.free(wav);
     // C-allocated only for a non-null out-pointer; otherwise no one frees it.
-    return adoptBytesOut(wav, outdata, outsize, "AIL_compress_ASI: out of memory");
+    if (outdata) |pp| {
+        const buf: [*]u8 = @ptrCast(std.c.malloc(wav.len) orelse {
+            openmiles.setLastError("AIL_compress_ASI: out of memory");
+            return 0;
+        });
+        @memcpy(buf[0..wav.len], wav);
+        pp.* = buf;
+    }
+    if (outsize) |p| p.* = @intCast(wav.len);
+    return 1;
 }
 /// AIL_decompress_ASI(indata, insize, ext, wav, wavsize, callback)
 /// Decode an in-memory audio image (any miniaudio format) to a malloc'd PCM
@@ -852,7 +964,7 @@ pub fn AIL_decompress_ASI(indata: ?*const anyopaque, insize: u32, ext: ?[*:0]con
     const pcm_bytes_per_frame: usize = @as(usize, channels) * 2;
 
     var all_pcm: std.ArrayListUnmanaged(u8) = .empty;
-    defer all_pcm.deinit(openmiles.global_allocator);
+    defer all_pcm.deinit(openmiles.global_allocator.*);
     // Reserve the decoder-reported s16 PCM size to avoid realloc copies, as
     // decodeWavToPcm does. The frame count is header-derived (a kilobyte can
     // claim hours), so cap the hint at the decoded bound: the loop's cap
@@ -864,7 +976,7 @@ pub fn AIL_decompress_ASI(indata: ?*const anyopaque, insize: u32, ext: ?[*:0]con
     }
     if (length_frames > 0) {
         const hint: u64 = @min(@min(length_frames *| @as(u64, pcm_bytes_per_frame), std.math.maxInt(usize)), openmiles.max_file_load_bytes);
-        all_pcm.ensureTotalCapacity(openmiles.global_allocator, @intCast(hint)) catch |err| {
+        all_pcm.ensureTotalCapacity(openmiles.global_allocator.*, @intCast(hint)) catch |err| {
             log("AIL_decompress_ASI: reserving {d} bytes failed ({any}); the decode grows on demand\n", .{ hint, err });
         };
     }
@@ -877,7 +989,7 @@ pub fn AIL_decompress_ASI(indata: ?*const anyopaque, insize: u32, ext: ?[*:0]con
         const want: usize = if (spare >= chunk_bytes) chunk_bytes else blk: {
             if (spare == 0) {
                 const grow: usize = @min(@max(all_pcm.items.len, chunk_bytes), openmiles.max_file_load_bytes -| all_pcm.items.len);
-                all_pcm.ensureTotalCapacity(openmiles.global_allocator, all_pcm.items.len + grow) catch {
+                all_pcm.ensureTotalCapacity(openmiles.global_allocator.*, all_pcm.items.len + grow) catch {
                     openmiles.setLastError("AIL_decompress_ASI: out of memory");
                     return 0;
                 };
@@ -923,15 +1035,21 @@ pub fn AIL_decompress_ASI(indata: ?*const anyopaque, insize: u32, ext: ?[*:0]con
         openmiles.setLastError("AIL_decompress_ASI: cannot build the output WAV");
         return 0;
     }
-    const buf = mallocPcmWavOut(all_pcm.items.len, "AIL_decompress_ASI: out of memory") orelse return 0;
-    if (!openmiles.writePcmWavHeaderIfValid(buf[0 .. all_pcm.items.len + 44], channels, rate, 16, all_pcm.items.len)) {
-        _ = std.c.free(buf);
-        openmiles.setLastError("AIL_decompress_ASI: cannot build the output WAV");
-        return 0;
+    // A size-only query (wav_out null, wavsize set) just reports the size:
+    // no buffer is allocated, so there is nothing for a caller that never
+    // receives a pointer to free. Allocating here leaked the whole decoded
+    // WAV on every such call.
+    if (wav_out) |pp| {
+        const buf = mallocPcmWavOut(all_pcm.items.len, "AIL_decompress_ASI: out of memory") orelse return 0;
+        if (!openmiles.writePcmWavHeaderIfValid(buf[0 .. all_pcm.items.len + 44], channels, rate, 16, all_pcm.items.len)) {
+            _ = std.c.free(buf);
+            openmiles.setLastError("AIL_decompress_ASI: cannot build the output WAV");
+            return 0;
+        }
+        @memcpy(buf[44..][0..all_pcm.items.len], all_pcm.items);
+        pp.* = buf;
     }
-    if (wav_out) |pp| pp.* = buf;
     if (wavsize) |p| p.* = @intCast(all_pcm.items.len + 44);
-    @memcpy(buf[44..][0..all_pcm.items.len], all_pcm.items);
     return 1;
 }
 
@@ -978,6 +1096,19 @@ pub fn RIB_type_string_std(data: ?*const anyopaque, subtype: u32) callconv(.wina
 
 const testing = std.testing;
 
+test "an unterminated plugin interface name refuses registration" {
+    // The name pointer is the plugin's: with no terminator in reach the
+    // C-ABI wrapper must refuse (nothing registered) instead of an
+    // unbounded span read past the buffer. A terminated name registers.
+    const provider = try Provider.init(testing.allocator);
+    defer provider.deinit();
+    var unterminated: [openmiles.max_interface_name_bytes + 64]u8 = undefined;
+    @memset(&unterminated, 'x');
+    const bad: [*c]const u8 = &unterminated;
+    RIB_register_interface(provider, bad, 0, null);
+    try testing.expectEqual(@as(usize, 0), provider.interfaces.items.len);
+}
+
 test "a configured TMPDIR is copied with a trailing separator" {
     var buf: [max_temp_path_units * 3]u8 = undefined;
     // Host spelling: Windows refuses "/var/tmp" as drive-relative.
@@ -988,12 +1119,25 @@ test "a configured TMPDIR is copied with a trailing separator" {
     // An operator's trailing separator is not doubled.
     const kept = configuredTempDir(with_sep, &buf).?;
     try testing.expectEqualStrings(with_sep, kept);
+    // Surrounding whitespace is trimmed, as OPENMILES_DEBUG is trimmed: a
+    // padded export names the same directory, not a relative one.
+    const padded = " \t" ++ base ++ "\r\n";
+    const trimmed_out = configuredTempDir(padded, &buf).?;
+    try testing.expectEqualStrings(with_sep, trimmed_out);
+    // Unicode spaces pad the same way a launcher's ASCII padding does.
+    const nbsp_padded = "\u{00a0}" ++ base ++ "\u{2003}";
+    const nbsp_out = configuredTempDir(nbsp_padded, &buf).?;
+    try testing.expectEqualStrings(with_sep, nbsp_out);
 }
 
 test "a rejected TMPDIR returns null instead of a partial path" {
     var buf: [16]u8 = undefined;
     // Set but empty (TMPDIR=): a broken launcher environment, reported.
     try testing.expectEqual(@as(?[]const u8, null), configuredTempDir("", &buf));
+    // Whitespace-only is the same broken export, not a relative path.
+    try testing.expectEqual(@as(?[]const u8, null), configuredTempDir(" ", &buf));
+    try testing.expectEqual(@as(?[]const u8, null), configuredTempDir("\t", &buf));
+    try testing.expectEqual(@as(?[]const u8, null), configuredTempDir("\u{00a0}", &buf));
     // Relative: resolves against the cwd, the fallback anyway.
     try testing.expectEqual(@as(?[]const u8, null), configuredTempDir("tmp", &buf));
     try testing.expectEqual(@as(?[]const u8, null), configuredTempDir(".", &buf));

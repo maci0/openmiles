@@ -5,12 +5,13 @@
 #include "test_utils.h"
 
 #define SMP_PLAYING 4
+#define SEQ_PLAYING 4
 
-/* Check results go to stdout with the report: PASSED and FAILED alike, so a
- * piped run shows every check, not only failures. */
+/* PASSED goes to stdout with the report; FAILED goes to stderr, as in the
+ * sibling harnesses, so a piped run's stdout stays the passing report. */
 #define TEST_ASSERT(cond, msg) \
     if (!(cond)) { \
-        printf("FAILED: %s\n", msg); \
+        fprintf(stderr, "FAILED: %s\n", msg); \
         return 1; \
     } else { \
         printf("PASSED: %s\n", msg); \
@@ -45,15 +46,11 @@ int play_test_main(int argc, char** argv) {
 
     printf("--- OpenMiles Full API Suite ---\n");
 
-#ifdef _WIN32
-    const char* wav_file = pos[0] ? pos[0] : "test_media\\test.wav";
-    const char* mid_file = pos[1] ? pos[1] : "test_media\\test.mid";
-    const char* sf2_file = pos[2] ? pos[2] : "test_media\\test.sf2";
-#else
+    /* '/' is accepted by Win32 file APIs and by POSIX alike, so one spelling
+     * serves both instead of branching on _WIN32 for the separator. */
     const char* wav_file = pos[0] ? pos[0] : "test_media/test.wav";
     const char* mid_file = pos[1] ? pos[1] : "test_media/test.mid";
     const char* sf2_file = pos[2] ? pos[2] : "test_media/test.sf2";
-#endif
 
     HMODULE mss = LoadLibrary("mss32.dll");
     if (!mss) {
@@ -84,6 +81,7 @@ int play_test_main(int argc, char** argv) {
     t_AIL_release_sequence_handle p_AIL_release_sequence_handle;
     t_AIL_init_sequence p_AIL_init_sequence;
     t_AIL_start_sequence p_AIL_start_sequence;
+    t_AIL_sequence_status p_AIL_sequence_status;
     t_AIL_release_timer_handle p_AIL_release_timer_handle;
     t_AIL_DLS_load_file p_AIL_DLS_load_file;
     t_AIL_allocate_3D_sample_handle p_AIL_allocate_3D_sample_handle;
@@ -98,6 +96,8 @@ int play_test_main(int argc, char** argv) {
     t_AIL_stop_timer p_AIL_stop_timer;
     t_AIL_quick_startup p_AIL_quick_startup;
     t_AIL_quick_shutdown p_AIL_quick_shutdown;
+    t_AIL_quick_load p_AIL_quick_load;
+    t_AIL_quick_unload p_AIL_quick_unload;
 
     LOAD_FUNC_EX(AIL_startup, 0);
     LOAD_FUNC_EX(AIL_shutdown, 0);
@@ -127,6 +127,7 @@ int play_test_main(int argc, char** argv) {
     LOAD_FUNC_OPT(AIL_release_sequence_handle, 4);
     LOAD_FUNC_OPT(AIL_init_sequence, 12);
     LOAD_FUNC_OPT(AIL_start_sequence, 4);
+    LOAD_FUNC_OPT(AIL_sequence_status, 4);
     LOAD_FUNC_OPT(AIL_DLS_load_file, 12);
     /* The 3D sample handle surface stops at 6.6 and the quick API at 7.0;
      * sections 3 and 6 run only where they exist. */
@@ -146,6 +147,8 @@ int play_test_main(int argc, char** argv) {
     LOAD_FUNC_EX(AIL_release_timer_handle, 4);
     LOAD_FUNC_OPT(AIL_quick_startup, 20);
     LOAD_FUNC_OPT(AIL_quick_shutdown, 0);
+    LOAD_FUNC_OPT(AIL_quick_load, 4);
+    LOAD_FUNC_OPT(AIL_quick_unload, 4);
 
     printf("1. Core System Test\n");
     TEST_ASSERT(p_AIL_startup() != 0, "Startup");
@@ -165,7 +168,7 @@ int play_test_main(int argc, char** argv) {
     fseek(fwav, 0, SEEK_END);
     long sz = ftell(fwav);
     fseek(fwav, 0, SEEK_SET);
-    void* wdata = malloc(sz);
+    void* wdata = malloc(sz > 0 ? (size_t)sz : 1);
     TEST_ASSERT(wdata != NULL, "WAV buffer allocated");
     TEST_ASSERT(sz > 0 && fread(wdata, 1, (size_t)sz, fwav) == (size_t)sz, "WAV file read in full");
     fclose(fwav);
@@ -192,7 +195,8 @@ int play_test_main(int argc, char** argv) {
     printf("4. MIDI Test\n");
     void* midi = p_AIL_open_XMIDI_driver ? p_AIL_open_XMIDI_driver(0) : NULL;
     if (!midi || !p_AIL_allocate_sequence_handle || !p_AIL_init_sequence ||
-        !p_AIL_start_sequence || !p_AIL_release_sequence_handle ||
+        !p_AIL_start_sequence || !p_AIL_sequence_status ||
+        !p_AIL_release_sequence_handle ||
         !p_AIL_DLS_load_file || !p_AIL_close_XMIDI_driver) {
         printf("SKIPPED: this build exports no sequence surface; test a -Dmss-version=61 or 70 build\n");
     } else {
@@ -203,7 +207,7 @@ int play_test_main(int argc, char** argv) {
         fseek(fm, 0, SEEK_END);
         long msz = ftell(fm);
         fseek(fm, 0, SEEK_SET);
-        void* mdata = malloc(msz);
+        void* mdata = malloc(msz > 0 ? (size_t)msz : 1);
         TEST_ASSERT(mdata != NULL, "MIDI buffer allocated");
         TEST_ASSERT(msz > 0 && fread(mdata, 1, (size_t)msz, fm) == (size_t)msz, "MIDI file read in full");
         fclose(fm);
@@ -211,6 +215,20 @@ int play_test_main(int argc, char** argv) {
         TEST_ASSERT(seq != NULL, "Allocate Sequence Handle");
         TEST_ASSERT(p_AIL_init_sequence(seq, mdata, (int)msz) == 1, "Init Sequence");
         p_AIL_start_sequence(seq);
+        /* A start that never plays reports SEQ_DONE forever; assert the
+         * playing status, or a silent sequence passes (section 2 does
+         * this for samples). Poll briefly, as section 5 polls its timer:
+         * a service cycle may precede the status landing. */
+        {
+            unsigned int seq_status = p_AIL_sequence_status(seq);
+            int seq_waited = 0;
+            while (seq_status != SEQ_PLAYING && seq_waited < 500) {
+                Sleep(10);
+                seq_waited++;
+                seq_status = p_AIL_sequence_status(seq);
+            }
+            TEST_ASSERT(seq_status == SEQ_PLAYING, "Sequence playing status");
+        }
         p_AIL_release_sequence_handle(seq);
         free(mdata);
         p_AIL_close_XMIDI_driver(midi);
@@ -236,6 +254,15 @@ int play_test_main(int argc, char** argv) {
     } else {
         p_AIL_quick_startup(1, 0, 44100, 16, 2);
         TEST_ASSERT(p_AIL_get_preference(1) == 123, "Preference survives Quick API cycle");
+        /* quick_startup is void and swallows a failed driver open, so the
+         * preference check alone passes with no driver at all. A quick
+         * load needs the driver quick_startup opened: if it returns NULL
+         * the startup did not happen, whatever the preference says. */
+        if (p_AIL_quick_load && p_AIL_quick_unload) {
+            void* quick = p_AIL_quick_load(wav_file);
+            TEST_ASSERT(quick != NULL, "Quick startup opened a digital driver (quick load)");
+            p_AIL_quick_unload(quick);
+        }
         p_AIL_quick_shutdown();
     }
 

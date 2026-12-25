@@ -1,12 +1,14 @@
 //! The library clock: the only monotonic time source.
 //!
 //! Leaf module: imports only std and the logger leaf, so engine files reach
-//! the clock (redbook.zig, timer.zig) without importing root.zig, the
-//! stateful hub that imports them back. Same pattern as limits.zig and
-//! speaker.zig. `root.zig` re-exports `Clock`, `clock`, `nowNs` and `sleep`
-//! from here under their public names (`openmiles.clock` keeps its spelling
-//! for api/ and the tests); the elapsed counters and the startup-time base
-//! stay in root.zig beside the installs that re-base them.
+//! the clock (redbook.zig, timer.zig, miles_events.zig) without importing
+//! root.zig, the stateful hub that imports them back. Same pattern as
+//! limits.zig and speaker.zig. `root.zig` re-exports `Clock`, `clock`,
+//! `nowNs`, `sleep` and the elapsed counters (`getMsCount` and friends)
+//! from here under their public names, so `openmiles.clock` and
+//! `openmiles.getMsCount64` keep their spelling for api/ and the tests;
+//! the virtual-clock installs that re-base the counters stay here beside
+//! the startup-time base they move.
 
 const std = @import("std");
 const log = @import("logger.zig").log;
@@ -55,7 +57,10 @@ pub const Clock = struct {
     /// run costs no wall time and durations are exact, not "at least".
     pub fn sleep(self: *Clock, dur: std.Io.Duration) void {
         if (self.isVirtual()) {
-            self.advance(@intCast(@max(0, dur.nanoseconds)));
+            // Clamp to advance's i64 step range: a duration past maxInt(i64)
+            // ns would overflow the cast before advance could saturate it.
+            const step: i128 = std.math.clamp(dur.nanoseconds, 0, std.math.maxInt(i64));
+            self.advance(@intCast(step));
             return;
         }
         // A refused sleep returns at once, so a looping caller (the timer run
@@ -87,4 +92,134 @@ pub fn nowNs() i64 {
 /// Wait `dur` on the library clock; see `Clock.sleep`.
 pub fn sleep(dur: std.Io.Duration) void {
     clock.sleep(dur);
+}
+
+// --- Startup time (elapsed counters) ---
+
+var startup_ns_lo: std.atomic.Value(u32) = .init(0);
+var startup_ns_hi: std.atomic.Value(u32) = .init(0);
+var startup_ns_seqlock: std.atomic.Value(u32) = .init(0);
+var startup_ns_mutex: std.Io.Mutex = .init;
+// Atomic: ensureStartupTime's lock-free fast path reads it on every per-frame
+// poll, and a plain bool read racing the writers below is a data race. Bool
+// does not fit the 32-bit seqlock pair above, so it stays a separate u32.
+var startup_ns_ready: std.atomic.Value(bool) = .init(false);
+
+fn loadStartupNs() i64 {
+    while (true) {
+        const seq1 = startup_ns_seqlock.load(.acquire);
+        if (seq1 & 1 != 0) continue;
+        const lo = startup_ns_lo.load(.acquire);
+        const hi = startup_ns_hi.load(.acquire);
+        if (startup_ns_seqlock.load(.acquire) == seq1) {
+            const bits: u64 = (@as(u64, hi) << 32) | lo;
+            return @bitCast(bits);
+        }
+    }
+}
+
+fn storeStartupNs(value: i64) void {
+    _ = startup_ns_seqlock.fetchAdd(1, .acq_rel);
+    const bits: u64 = @bitCast(value);
+    startup_ns_lo.store(@truncate(bits), .release);
+    startup_ns_hi.store(@truncate(bits >> 32), .release);
+    _ = startup_ns_seqlock.fetchAdd(1, .release);
+}
+
+pub fn ensureStartupTime() void {
+    if (startup_ns_ready.load(.acquire)) return;
+    startup_ns_mutex.lockUncancelable(io);
+    defer startup_ns_mutex.unlock(io);
+    if (!startup_ns_ready.load(.acquire)) {
+        storeStartupNs(nowNs());
+        startup_ns_ready.store(true, .release);
+    }
+}
+
+/// Install a virtual clock and re-base the elapsed counters on it, so
+/// AIL_ms_count and friends read from the simulated epoch, not the process
+/// start time.
+pub fn useVirtualClock(start_ns: i64) void {
+    // Tests and simulation only: the library starts on the real clock and
+    // production never calls this. Install before starting a timer, whose
+    // thread loop would otherwise spin on a deadline no wall time reaches.
+    clock.virtual_mutex.lockUncancelable(io);
+    clock.virtual_ns = start_ns;
+    clock.virtual_mutex.unlock(io);
+    clock.virtual_enabled.store(true, .release);
+    startup_ns_mutex.lockUncancelable(io);
+    defer startup_ns_mutex.unlock(io);
+    storeStartupNs(nowNs());
+    startup_ns_ready.store(true, .release);
+}
+
+/// Restore the platform clock and drop the elapsed-counter base, so the next
+/// count starts from the new clock.
+pub fn useRealClock() void {
+    // Virtual time is kept, so a test can still read where it left off.
+    clock.virtual_enabled.store(false, .release);
+    startup_ns_mutex.lockUncancelable(io);
+    defer startup_ns_mutex.unlock(io);
+    storeStartupNs(0);
+    startup_ns_ready.store(false, .release);
+}
+
+fn elapsedNs() u64 {
+    ensureStartupTime();
+    // Seqlock, not a mutex: getMsCount/getUsCount are per-frame polls, and a
+    // mutex would cost every call and serialize concurrent pollers. The base
+    // changes only on clock install/restore, so a torn pair is retried.
+    const base = loadStartupNs();
+    // i128: a virtual clock rebased (or a real now just before an install)
+    // can put base and now on opposite ends of i64, where the subtraction
+    // overflows; clamped below to 0 elapsed in that case.
+    const elapsed: i128 = @as(i128, nowNs()) - @as(i128, base);
+    return @intCast(@max(@as(i128, 0), elapsed));
+}
+
+pub fn getMsCount() u32 {
+    return @truncate(elapsedNs() / std.time.ns_per_ms);
+}
+
+pub fn getUsCount() u32 {
+    return @truncate(elapsedNs() / std.time.ns_per_us);
+}
+
+/// 64-bit millisecond/microsecond counters since startup (MSS v9 AIL_*_count64).
+pub fn getMsCount64() u64 {
+    return elapsedNs() / std.time.ns_per_ms;
+}
+pub fn getUsCount64() u64 {
+    return elapsedNs() / std.time.ns_per_us;
+}
+
+const testing = std.testing;
+
+test "virtual clock advance saturates, ignores negative steps, sleep advances exactly" {
+    // Pins only the leaf arithmetic elapsed readers assume: monotonic,
+    // saturating, exact sleep. Seed-replay simulation is dst-review's.
+    var c: Clock = .{};
+    try testing.expect(!c.isVirtual());
+    c.virtual_enabled.store(true, .release);
+    defer c.virtual_enabled.store(false, .release);
+    try testing.expectEqual(@as(i64, 0), c.nowNs());
+    c.advance(100);
+    c.advance(-50); // a negative step must not rewind below the epoch
+    try testing.expectEqual(@as(i64, 100), c.nowNs());
+    c.sleep(.fromNanoseconds(23));
+    try testing.expectEqual(@as(i64, 123), c.nowNs());
+    c.advance(std.math.maxInt(i64));
+    try testing.expectEqual(std.math.maxInt(i64), c.nowNs());
+    c.advance(1);
+    try testing.expectEqual(std.math.maxInt(i64), c.nowNs());
+}
+
+test "virtual sleep of a duration past the i64 range saturates instead of overflowing the cast" {
+    var c: Clock = .{};
+    c.virtual_enabled.store(true, .release);
+    defer c.virtual_enabled.store(false, .release);
+    // A duration above maxInt(i64) ns used to panic in the i128 -> i64 cast
+    // (debug) or wrap negative (release); it now pins at maxInt, like advance.
+    c.sleep(.fromNanoseconds(@as(i128, std.math.maxInt(i64)) + 1));
+    try testing.expectEqual(std.math.maxInt(i64), c.nowNs());
 }
