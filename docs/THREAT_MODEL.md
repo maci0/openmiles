@@ -1467,7 +1467,7 @@ Gaps:
 | Fuzz harness over every export that takes input | `src/fuzz_all_test.zig:34 test` | Regression coverage on the export surface |
 | Native-path fuzz harness | `src/fuzz_native_test.zig:226 test` | Regression coverage on non-Windows paths |
 | Miles event-enqueue fuzz harness | `src/fuzz_native_test.zig:1652 test` | Crafted event strings driving the instance list, the cache and persist sets, and the per-label caps |
-| Export-parity and unit suites | `src/main_test.zig:12 test`, `src/api_coverage_test.zig:67 test` | ABI regressions |
+| Export-parity and unit suites | `src/main_test.zig:97 test`, `src/api_coverage_test.zig:67 test` | ABI regressions |
 
 Single points of failure:
 
