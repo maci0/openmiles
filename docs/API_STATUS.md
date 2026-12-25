@@ -13,22 +13,16 @@ four Windows C harnesses in `tests/` load the built DLL through
 `native_rib_test` runs there, via `make harnesses` (see `CONTRIBUTING.md`).
 Status tracks *behaviour*, including known limits and compatibility stubs.
 
-**A listed function is not necessarily callable.** The names in
-`never_export` in `src/main.zig` are never exported: 32 appear in no Miles
-export table and 4 are later-5.0 exports that 5.0b, the v5 reference, lacks
-(see `docs/EXPORT_PARITY.md` for the count and breakdown). `never_export`
-suppresses them from every emitted export table. They are implemented and
-reachable from the Zig tests, which link the module directly, but the DLL
-does not export them: a call from your own code will not link, and a C
-harness resolving one by name through `GetProcAddress`
-does not find it. `tests/rib_test.c` (`AIL_ASI_provider_attribute`) and
-`tests/full_suite.c` (`AIL_set_timer_user_data`) load theirs with
-`LOAD_FUNC_OPT` from `tests/test_utils.h` and skip what needs them when the
-symbol is missing, so they still run against a current DLL. The MIDI harnesses
-resolve the exported XMIDI-spelled pair (`AIL_open_XMIDI_driver` /
-`AIL_close_XMIDI_driver`) instead. `src/mss.h` does not declare the
-never_export names; `make check-header` enforces that. The tables here cover
-behaviour, not linkability.
+**A listed function is not necessarily callable.** Names in `never_export`
+(`src/main.zig`) are suppressed from every emitted DLL: 32 appear in no Miles
+export table and 4 are later-5.0 exports absent from 5.0b (see
+`docs/EXPORT_PARITY.md`). They remain callable from Zig tests, but will not
+link or resolve via `GetProcAddress`. `tests/rib_test.c`
+(`AIL_ASI_provider_attribute`) and `tests/full_suite.c`
+(`AIL_set_timer_user_data`) use `LOAD_FUNC_OPT` (`tests/test_utils.h`) and skip
+when absent. MIDI harnesses resolve `AIL_open_XMIDI_driver` /
+`AIL_close_XMIDI_driver` instead. `src/mss.h` omits `never_export` names
+(`make check-header` enforces this). Tables track behaviour, not linkability.
 
 The authoritative export list in `src/main.zig` uses each entry's
 `ver` / `ver_max` to select its `-Dmss-version` range.
@@ -504,22 +498,16 @@ Verified end-to-end with **Europa 1400 Gold: The Guild** (TL edition) under Wine
 - Build: `zig build -Dtarget=x86-windows -Doptimize=ReleaseFast`
 
 ## Toolchain notes (2026-05-29, Zig 0.16; current toolchain Zig 0.17.1)
-- The Zig 0.16 port (now 0.17.1, see `build.zig.zon`) restored RIB/ASI
-  loading of original MSS `.asi`/`.m3d`/`.flt` plugin DLLs.
-  `std.DynLib` dropped its Windows backend (`@compileError` in the
-  inner-type switch's `else` branch). `src/utils/dynlib.zig` uses
-  `LoadLibraryA`/`GetProcAddress`/`FreeLibrary` on Windows and delegates
-  to `std.DynLib` elsewhere.
-- Windows (`x86-windows` ReleaseFast) and native `libmss32.so` both build
-  clean. The native test suite runs 735 declared unit tests (729 passed,
-  6 skipped in the default native build on this host; `make check-tests-collected` asserts
-  every declared test ran) plus a multi-seed fuzz harness that calls every
-  exported function taking caller input with adversarial inputs; all pass. On
-  a glibc host plain `zig build test` suffices: build.zig retargets the native
-  test executables to musl (same architecture, host CPU) to avoid a
-  host-toolchain linker error (gcc `crt1.o` `.sframe` relocations the Zig
-  self-linker rejects). Only native test-exe linking is affected, not the
-  library or any source code.
+- **Zig 0.16 port (now 0.17.1, `build.zig.zon`)** restored RIB/ASI plugin
+  loading. Because `std.DynLib` dropped its Windows backend,
+  `src/utils/dynlib.zig` uses `LoadLibraryA`/`GetProcAddress`/`FreeLibrary` on
+  Windows and `std.DynLib` elsewhere.
+- **Builds & tests:** `x86-windows` ReleaseFast and native `libmss32.so` build
+  cleanly. Native suite runs 735 declared unit tests (729 passed, 6 skipped on
+  this host; `make check-tests-collected` checks collection) plus a multi-seed
+  fuzz harness across input-taking exports. On glibc hosts `build.zig` retargets
+  native test executables to musl to avoid gcc `crt1.o` `.sframe` linker errors
+  (library unaffected).
 
 ## Export-ABI parity (2026-05-31)
 Every swept `-Dmss-version` build diffs to **zero missing exports** against its

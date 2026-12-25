@@ -1,38 +1,36 @@
 # Agent rules for OpenMiles
 
-`CLAUDE.md` symlinks here. [CONTRIBUTING.md](CONTRIBUTING.md) covers setup
-and the dev loop; [CHANGELOG.md](CHANGELOG.md) covers releases.
+`CLAUDE.md` symlinks here. [CONTRIBUTING.md](CONTRIBUTING.md): setup and dev
+loop. [CHANGELOG.md](CHANGELOG.md): releases.
 
 ## Docs and comments
 
-Every Markdown file and comment you touch:
+Evaluate every Markdown file and comment you add or modify before finishing.
+Limit review to affected content and relevant dependencies; skip repo-wide
+sweeps.
 
-- Terse, no redundancy. Merge overlaps; change no meaning, technical
-  precision, intent, scope or precedence. Compact, unambiguous wording.
-- Keep every constraint, invariant, requirement, prohibition, exception,
-  verification step, path, command, reference, status and decision.
-  Never weaken a requirement, add an assumption or drop actionable
-  information. Prefer compact structure.
-- Preserve behavior. State only what the code or a run shows. Omit em
-  dashes, filler and marketing language.
-- Do not touch functional code, shell or code examples, or machine-read
-  text (including parsed tables and markers).
-- A `path:line anchor` reference in `docs/THREAT_MODEL.md` names the line
-  holding `anchor`. After an edit shifts lines in a referenced file, run
-  `make update-threat-model` and review each printed move; it handles no
-  reference the majority shift cannot explain, reports those untouched,
-  and exits nonzero until they are re-aimed by hand. `make lint`
-  re-checks them.
-- Comment-only edits: run `make lint` only. `make test` cannot see
-  comments; comment text can shift anchors, and `zig fmt --check` (in
-  `make lint`) checks comment indentation.
-- Published `CHANGELOG.md` sections are immutable. Cut a release only
-  as [CONTRIBUTING.md](CONTRIBUTING.md) "Before you push" and
-  [CHANGELOG.md](CHANGELOG.md) "Release process" prescribe: same-commit
-  `.version` bump past the last tag in `build.zig.zon`, dated section
-  with footer compare links, `TEST_VERSION` bump in `tests/test_utils.h`,
-  `make update-sbom`; never extend a cut section (a post-cut change goes
-  under `## [Unreleased]` of the next version, cut the same way).
-  `make check-release-version` (in `make lint`) enforces the bump,
-  section, links, `TEST_VERSION` and SBOM agreement, and the post-cut
-  freeze.
+- Maximize information density without changing meaning, intent, scope,
+  precedence, or technical precision. Remove redundancy, filler, and verbose
+  phrasing; merge overlaps.
+- Preserve every constraint, invariant, requirement, prohibition, exception,
+  normative term (MUST/SHOULD/MAY), qualifier, condition, ordering, dependency,
+  verification step, path, command, reference, status, and decision. Do not
+  weaken requirements, add assumptions, or omit actionable information. Prefer
+  compact structure. State only what the code or a run shows; omit em dashes
+  and marketing language.
+- Leave functional code, shell/code examples, and machine-read text (parsed
+  tables, directives, annotations, tooling-sensitive comments, markers)
+  unchanged.
+- `path:line anchor` in `docs/THREAT_MODEL.md` names the line holding `anchor`.
+  When edits shift lines in a referenced file, run `make update-threat-model`
+  and review each printed move; it leaves unexplained refs untouched and exits
+  nonzero until re-aimed by hand. `make lint` re-checks them.
+- Comment-only edits: run `make lint` only (`make test` ignores comments;
+  `zig fmt --check` checks comment indentation).
+- Published `CHANGELOG.md` sections are immutable. Cut releases only per
+  [CONTRIBUTING.md](CONTRIBUTING.md) "Before you push" and
+  [CHANGELOG.md](CHANGELOG.md) "Release process": same-commit `.version` bump
+  past the last tag in `build.zig.zon`, dated section with footer compare
+  links, `TEST_VERSION` bump in `tests/test_utils.h`, `make update-sbom`. Put
+  post-cut changes under `## [Unreleased]` of the next version, never in a cut
+  section. `make check-release-version` (in `make lint`) enforces these checks.

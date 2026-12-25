@@ -1,78 +1,46 @@
 #!/usr/bin/env sh
-# Print one line per test the unfiltered `zig build test` run will skip in
-# this configuration, and nothing else. `make test`, `make sanitize` and the
-# CI Run Tests step call this first, so a green gate names the tests it did
-# not run; the summary's "N skipped" names none.
+# Print one line per test skipped by unfiltered `zig build test` in this
+# configuration. Called by `make test`, `make sanitize`, and CI before tests
+# so a green gate names skipped tests (the summary only prints "N skipped").
 #
-# Every test under src/ that returns error.SkipZigTest on an unmet
-# precondition, with its condition here:
-#
-#   * DLS unload C-ABI variants free a loaded soundfont
-#       (src/main_test.zig) - skips without the gitignored fixture
-#       test_media/test.sf2, i.e. on every CI checkout.
+# Conditional `error.SkipZigTest` tests under src/:
+#   * DLS unload C-ABI variants free a loaded soundfont (src/main_test.zig):
+#       no gitignored test_media/test.sf2 (every CI checkout).
 #   * Miles 6 sample volume is linear ... / Miles 6 master volume ... /
-#     Miles 6 pan ... (src/main_test.zig) - skip when
-#     openmiles.mss_version >= 65. The default build pins mss-version 9
-#     (packed 90, see build.zig), so they run only with
-#     -Dmss-version=6.0 or 6.1. They measure 6.0/6.1 curves that 6.5+
-#     lacks; by design they run nowhere in the default gate, and only
-#     this line says so.
+#     Miles 6 pan ... (src/main_test.zig): skip when openmiles.mss_version >= 65
+#     (default mss-version 9 / packed 90; run only with -Dmss-version=6.0/6.1).
 #   * AIL_open_stream reads a RIFF file at an open handle's position
-#     (Windows) (src/main_test.zig) - skips unless the test target OS is
-#     Windows (runs on the Windows CI leg).
-#   * openLog refuses a pre-planted symlink and openLogFile exclusive
-#     refuses a link where the log name was absent (src/utils/logger.zig),
-#     load refuses a path whose final component is a symlink
-#     (src/rib/provider.zig) and writeWholeFile refuses a pre-planted
-#     symlink and leaves its target intact (src/utils/fs_compat.zig) -
-#     skip on
-#     Windows, where creating a symlink needs a privilege the tests do
-#     not take; run on every POSIX leg.
-#   * preference defaults cover the 3.x..8.x Pref values
-#     (src/main_test.zig) - skips when mss_version >= 90, so in every
-#     default-config run (mss-version 9, packed 90); the version-aware
-#     sweep above it covers the 9.x table.
+#     (Windows) (src/main_test.zig): non-Windows target.
+#   * openLog refuses a pre-planted symlink, openLogFile exclusive refuses a
+#     link where the log name was absent (src/utils/logger.zig), load refuses
+#     a path whose final component is a symlink (src/rib/provider.zig), and
+#     writeWholeFile refuses a pre-planted symlink and leaves its target intact
+#     (src/utils/fs_compat.zig): skip on Windows (symlink privilege).
+#   * preference defaults cover the 3.x..8.x Pref values (src/main_test.zig):
+#     skip when mss_version >= 90 (default 9).
 #   * AIL_set_sample_info channel_mask round-trips via channel_count
-#     (src/main_test.zig) - skips when AILSOUNDINFO has no channel_mask
-#     field (mss_version < 80). The default build (9) has it, so no note
-#     prints; named here so scripts/check_test_skips.py accounts for it.
-#   * In src/utils/dynlib.zig the engine test binary skips:
-#       - "a program header table whose end overflows u64 is rejected"
-#         when phoff is narrower than 64 bits (a 32-bit test target);
+#     (src/main_test.zig): skip when mss_version < 80 (listed for
+#     scripts/check_test_skips.py).
+#   * src/utils/dynlib.zig (engine test binary):
+#       - "a program header table whose end overflows u64 is rejected":
+#         phoff narrower than 64 bits (32-bit target).
 #       - "a relative relocation rebases the slot against the load base",
-#         "a relocation of another type leaves the slot alone" and
-#         "a slot at a misaligned or out-of-image offset is rejected"
-#         when the test target CPU has no named RELATIVE relocation
-#         (relative_reloc_type is null: anything but the six 64-bit
-#         arches x86_64, aarch64, riscv64, powerpc64, loongarch64,
-#         sparc64 and the 32-bit x86, arm, riscv32, powerpc and sparc);
-#       - "fuzz: a crafted ELF image is refused or repaired inside its
-#         own bytes", "fuzz: a second pass over a crafted image
-#         settles where the first one did" and "an ELF image of the
-#         other class or byte order is refused before any walk" unless
-#         the test target OS is Linux.
-#     The test target is the user target, except that a glibc Linux host
-#     resolves test binaries to musl on the host CPU (build.zig's
-#     test_target), which gives the same RELATIVE outcome for
-#     x86_64/aarch64/riscv64/powerpc64/loongarch64/sparc64; so the host
-#     uname stands for the test target. Both probes err conservative
-#     (naming a skip that may not fire rather than hiding one): an
-#     unlisted CPU or uname -m spelling reads as "no named RELATIVE
-#     relocation", and anything not one of the six known 64-bit CPUs
-#     gets the phoff note. Hence two independent lists: RELATIVE covers
-#     every arch relative_reloc_type names, phoff only the 64-bit six,
-#     so a named-RELATIVE 32-bit arch (i686, riscv32, ppc, sparc,
-#     armv7l) gets the phoff note and no RELATIVE note.
-#     scripts/check_test_skips.py holds the RELATIVE list to the
-#     relative_reloc_type switch in src/utils/dynlib.zig: an arch added
-#     there and not here fails the gate.
+#         "a relocation of another type leaves the slot alone", and
+#         "a slot at a misaligned or out-of-image offset is rejected":
+#         relative_reloc_type is null (only 64-bit x86_64/aarch64/riscv64/
+#         powerpc64/loongarch64/sparc64 and 32-bit x86/arm/riscv32/powerpc/
+#         sparc have one).
+#       - "fuzz: a crafted ELF image is refused or repaired inside its own
+#         bytes", "fuzz: a second pass over a crafted image settles where the
+#         first one did", and "an ELF image of the other class or byte order is
+#         refused before any walk": non-Linux target.
+#     Host uname stands for the test target (glibc hosts retarget to musl on
+#     the host CPU). Both probes err conservative. RELATIVE matches
+#     relative_reloc_type in src/utils/dynlib.zig (checked by
+#     scripts/check_test_skips.py); phoff covers only the six 64-bit CPUs.
 #
-# Assumes the build.zig default mss-version ("9"): `make test` and
-# `make sanitize` never pass -Dmss-version; a caller that adds it must
-# update the Miles 6 lines. Keep this list in step with the SkipZigTest
-# sites under src/, or a new conditional skip shows only as a count.
-# No pipefail: make/CI run `sh scripts/print_test_skips.sh` on hosts whose
-# sh is dash, which rejects it, and no pipeline here needs it.
+# Assumes default mss-version "9"; keep in sync with SkipZigTest sites.
+# No pipefail: invoked via `sh` (dash rejects pipefail).
 
 set -eu
 # Run from the tree root (like package_release.sh and check_all_versions.sh):

@@ -1,34 +1,17 @@
-//! Coverage-guided fuzz targets (std.testing.fuzz) for the parsers that take
-//! the most untrusted bytes per input:
-//!   * the SoundBank event-step decoder (`event.nextStep`, a hand-written
-//!     recursive-descent bytecode reader that copies names into a caller
-//!     scratch buffer);
-//!   * the XMIDI IFF to SMF converter (`xmidiToSmf` / `xmidiBareToSmf`);
-//!   * the BANK image loader behind the bank query API;
-//!   * the WAV container readers that classify a file, and the WAV cue-point
-//!     marker API (count / by-index / by-name over a nested LIST-adtl-labl
-//!     chunk tree);
-//!   * the Miles 9.x event enqueue, which turns a parsed event string into
-//!     sound instances, cached names, persisted presets and per-label caps;
-//!   * the MP3 image inspector and frame enumerator (ID3v2 skips, the
-//!     frame-sync search, the bitrate-derived frame length handed to the
-//!     decoder per frame);
-//!   * the DLS container split (find / extract / list over a merged .mil);
-//!   * the plugin loader's directory-entry name filter, which every untrusted
-//!     name in a game directory passes before being opened as code;
-//!   * the ASI compress / decompress pair, whose decompressor takes an image of
-//!     unknown provenance and returns a buffer whose reported length is the
-//!     only bound on every caller read.
+//! Coverage-guided fuzz targets (`std.testing.fuzz`) asserting invariants
+//! (not just crash-freedom) for untrusted-input parsers:
+//!   * SoundBank event-step decoder (`event.nextStep`)
+//!   * XMIDI IFF->SMF converter (`xmidiToSmf` / `xmidiBareToSmf`)
+//!   * BANK image loader
+//!   * WAV container readers and cue-point marker API (LIST-adtl-labl)
+//!   * Miles 9.x event enqueue (instances, cache, persists, label caps)
+//!   * MP3 inspector and frame enumerator
+//!   * DLS container split (find / extract / list over merged .mil)
+//!   * Plugin loader directory-entry name filter
+//!   * ASI compress / decompress pair
 //!
-//! fuzz_test.zig drives these with fixed-seed PRNG bytes. Here the input picks
-//! the shapes (a field's ASCII, IFF chunk nesting, whether a declared chunk
-//! size lies), and each target asserts invariants, not just "did not crash",
-//! so a correctness bug becomes a failing input.
-//!
-//! The corpora run in `zig build test`; `zig build test --fuzz` (the build
-//! runner's flag) runs them coverage-guided. Each seed is a well-formed or
-//! near-well-formed image of the shape real data has, so mutation starts from
-//! one instead of noise.
+//! `fuzz_test.zig` uses fixed-seed PRNG bytes; here corpora run in
+//! `zig build test` and `zig build test --fuzz` mutates them coverage-guided.
 
 const std = @import("std");
 const testing = std.testing;
@@ -1291,23 +1274,11 @@ test "WAV marker API resolves a well-formed tagged WAV" {
     try testing.expectEqual(@as(i32, -1), api_v8.AIL_WAV_marker_by_name(unterminated[0..].ptr, "mark"));
 }
 
-// --- Target 6: the Miles 9.x event enqueue ----------------------------------
-//
-// An event string reaches enqueue from game data: a soundbank event resolved
-// by name, or text passed straight to MilesEnqueueEvent. The decoder is Target
-// 1; enqueue turns a decoded step into library-owned state: one tracked
-// SoundInstance per start_sound (names and labels copied onto the global
-// allocator), names added to and removed from the cache set, presets added to
-// the persist set, and per-label caps evicting instances. fuzz_test.zig fuzzes
-// the caps and label grammar through MilesStartSoundInstance; this target
-// drives the same state from the parse side and pairs entry points that must
-// agree (decode walk vs instance list, enumeration vs pause/stop, persist list
-// vs reported PersistCount).
-//
-// Choices come from a PRNG seeded by the input, not Smith draws: one weighted
-// slice consumes the rest of the seed, so later draws would run dry and repeat
-// the same minimal event. Hashing the whole seed also keeps seeds sharing a
-// prefix apart.
+// --- Target 6: Miles 9.x event enqueue ---------------------------------------
+// Drives `MilesEnqueueEvent` (instances, cache set, persist set, per-label
+// caps) from parsed event text and cross-checks paired entry points (decode
+// walk vs instance list, enumeration vs pause/stop, persist list vs
+// PersistCount). Uses a seed-hashed PRNG so later draws do not run dry.
 
 const miles_ctx = struct {
     text: [1025]u8 = undefined,
@@ -2538,22 +2509,10 @@ test "fuzz: ASI compress/decompress round trip" {
     try std.testing.fuzz(&ctx, fuzzAsiRoundTripOne, .{ .corpus = &asi_corpus });
 }
 
-// --- Target 12: the SMF time-signature reader --------------------------------
-//
-// `parseSmfBeatsPerMeasure` walks a Standard MIDI File's first track to its
-// first time signature meta event; every sequencer beat and measure counter
-// counts in the returned unit, so a wrong answer misplaces each bar line and
-// seek-derived position. The hand-written walk reads untrusted bytes (a MIDI
-// file off disk) and must handle three variable-length encodings to stay in
-// step: the delta time before every event, the length inside a meta or sysex
-// event, and channel messages (no running status) whose data length the
-// status byte picks.
-//
-// fuzz_test.zig reaches it only with files this project converted itself.
-// This target builds a track from well-formed events and predicts the answer
-// from the construction, so a misread event length, a VLQ stopping one byte
-// early, or a false meta match on a data byte becomes a failing input, not a
-// silent wrong bar line.
+// --- Target 12: SMF time-signature reader ------------------------------------
+// Exercises `parseSmfBeatsPerMeasure` on constructed tracks (delta-time VLQ,
+// meta/sysex lengths, channel messages without running status) and asserts the
+// predicted result to catch framing/VLQ/false-meta bugs.
 
 /// Largest answer a 0x58 event can produce: the reader scales the notated
 /// numerator, so the widest signature a `u8` numerator can spell is 255/1.

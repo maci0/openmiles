@@ -17,24 +17,21 @@ Ten tools, all version-pinned in the tree:
 | git | 2.43.0 | `GIT_MIN_VERSION` in the `Makefile` (a floor, `>=`) | <https://git-scm.com/downloads> (`make lint` reads this clone's history through it and refuses any older release) |
 | gh | 2.40.0 | `GH_MIN_VERSION` in the `Makefile` (a floor, `>=`); `release.yml` installs the exact `GH_VERSION` (2.45.0) tarball, verified with `sha256sum -c` against `GH_SHA256` in the `Makefile` before unpacking | <https://cli.github.com/> (`release.yml` refuses any older release before it views, deletes, or publishes the release draft; release job only, a local release also needs it on PATH) |
 
-The tree needs `uv` only to install the two hash-pinned linters, locally and
-in CI. `make setup-tools` creates the gitignored `.venv-tools/`
-at the Python minor pinned in `.python-version` (read by pyenv/uv/mise).
-Make adds `.venv-tools/bin` (`.venv-tools/Scripts` on Windows) to its recipes'
-PATH when present, so activation and global installs are unnecessary.
+`uv` is only needed to install the two hash-pinned linters. `make setup-tools`
+creates gitignored `.venv-tools/` using the Python minor in `.python-version`
+(read by pyenv/uv/mise); Make prepends `.venv-tools/bin`
+(`.venv-tools/Scripts` on Windows) to recipe PATHs automatically.
 
-Make accepts only the Zig version in `build.zig.zon`. `make check-pins`
-(part of `make lint`) rejects inline workflow tool pins, disagreement
-between the Makefile and `build.zig.zon`, and C warnings in
-`scripts/check_header.py` that differ from `c_flags` in `build.zig`.
+Make accepts only the Zig version in `build.zig.zon`. `make check-pins` (in
+`make lint`) rejects inline workflow tool pins, Makefile/`build.zig.zon`
+disagreement, and C warnings in `scripts/check_header.py` differing from
+`c_flags` in `build.zig`.
 
-No build dependencies are fetched. `make check-vendored` verifies the
-vendored `deps/` headers against `deps/SHA256SUMS`. `make check-sbom`
-compares the consumer inventory `SBOM.cdx.json` without writing. Regenerate
-with `make update-sbom` (`python3 scripts/gen_sbom.py` under the pinned
-interpreter). `make lint` requires full git history. The release-version
-gate fails closed on shallow clones (`git clone --depth 1`). Run
-`git fetch --unshallow` if it cannot find a cut commit.
+No build dependencies are fetched. `make check-vendored` checks `deps/`
+against `deps/SHA256SUMS`. `make check-sbom` checks `SBOM.cdx.json` without
+writing (`make update-sbom` regenerates it). `make lint` requires full git
+history; the release-version gate fails closed on shallow clones (run
+`git fetch --unshallow`).
 
 `make parity` diffs each swept `-Dmss-version` build against a copyrighted
 reference DLL under `references/`. These DLLs are undistributed, so CI and
@@ -89,28 +86,21 @@ Judge unfiltered `make test` by its exit status and requested
 `failed command: ... --listen=-` even when a run exits 0 if a test writes to
 stderr. An otherwise empty project with one test that prints a line reproduces it.
 
-`make test-shipped` runs `zig build test -Doptimize=ReleaseFast`, the shipped
-mode. Only this gate sees silent UB from checks Debug would trap (for example
-overflow) and optimize-mode branch differences. Slower compilation makes
-it a separate step.
+`make test-shipped` runs `zig build test -Doptimize=ReleaseFast` (shipped
+mode) to catch silent UB (e.g. overflow) and optimize-mode branch differences.
 
-The shipped DLL builds at Zig's baseline for x86-windows (no `-Dcpu` in any
-release recipe: SSE2, no AVX/FMA), while the native test target resolves
-the host CPU. `make test-baseline` runs the vendored PCM conversion tests
-at that baseline level in ReleaseFast, so a bit difference between the
-native and shipped levels fails there instead of passing unseen.
+The shipped DLL builds at Zig's x86-windows baseline (SSE2, no AVX/FMA, no
+`-Dcpu` in release recipes), while native tests use the host CPU.
+`make test-baseline` runs vendored PCM conversion tests at baseline ISA in
+ReleaseFast.
 
-`make check-tests-collected` compares names embedded in both test binaries
-with every `test "name"` under `src/`. Collection relies on imports
-(`_ = @import(...)` in `src/test_root.zig` and `src/engine_test_root.zig`),
-so an unimported file can silently skip its tests. See
-`scripts/check_test_collection.py`.
+`make check-tests-collected` checks that every `test "name"` under `src/` is
+embedded in a test binary (via imports in `src/test_root.zig` /
+`src/engine_test_root.zig`; see `scripts/check_test_collection.py`).
 
-`make sanitize` runs `zig build test -Dsanitize` in Debug. It adds the
-undefined-behaviour sanitizer to every C translation unit (bindings, vendored
-headers pulled in by translate-C, and `tests/*.c` harnesses). Debug
-`make test` already enables Zig safety checks. C instrumentation takes
-longer, so CI runs it separately.
+`make sanitize` runs `zig build test -Dsanitize` (Debug with C UBSan on all
+C translation units: bindings, vendored headers via translate-C, and
+`tests/*.c` harnesses).
 
 ## Before you push
 
@@ -164,15 +154,11 @@ merging; the release workflow re-runs `make lint` and the suites at the
 tag, but it publishes from that tag alone and cannot retroactively reject
 a merge.
 
-An entry belongs under `## [Unreleased]` only until its release is cut: cut
-it in the same commit by bumping `.version` in `build.zig.zon` past the last
-tagged release, moving the notes under `## [<version>] - <date>` with footer
-compare links, bumping the `TEST_VERSION` fallback in `tests/test_utils.h`,
-and running `make update-sbom`. The gate also fails a consumer-facing change
-that lands after its section is cut with no later changelog entry
-(`make check-release-version`, in `make lint`), so a post-cut change belongs
-under `## [Unreleased]` of the next version, cut with that bump, never in
-the cut section.
+Entries belong under `## [Unreleased]` until cut: bump `.version` in
+`build.zig.zon` past the last tag, move notes under `## [<version>] - <date>`
+with footer compare links, bump `TEST_VERSION` in `tests/test_utils.h`, and run
+`make update-sbom` in the same commit. `make check-release-version` (in
+`make lint`) rejects post-cut consumer-facing changes without a new entry.
 
 ## The harnesses in `tests/`
 

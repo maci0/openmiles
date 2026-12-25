@@ -73,10 +73,10 @@ The most common target for legacy game mods and wrappers (for example GTA III, V
 ---
 
 ## Implementation Guidance for OpenMiles
-Read the original `mss32.dll` metadata's **Version String** and build with
-the matching `-Dmss-version`. Swept v3–v9 values match their release's export
-table with zero missing exports. `6`, `6.0`, and `6.6` lack reference DLLs,
-so `scripts/check_all_versions.sh` lists them under `UNSWEPT` and only
-`src/mss.h` is checked against them.
-- **v6.x**: the filter and sample-management path is fully implemented.
-- **v8.x/v9.x**: the event-text constructor/decoder and soundbank query API are implemented, and the event *execution* VM parses enqueued events into tracked sound instances (lifecycle, durations, label filtering/caps, state counts). Routing those instances through the mixer for audio output remains: they are tracked and queryable but silent.
+Read the original `mss32.dll` **Version String** and build with the matching
+`-Dmss-version`. Swept v3–v9 values match with zero missing exports; `6`,
+`6.0`, and `6.6` lack reference DLLs (`UNSWEPT` in
+`scripts/check_all_versions.sh`; checked against `src/mss.h` only).
+- **v6.x**: filter and sample management fully implemented.
+- **v8.x/v9.x**: event-text codec, soundbank queries, and event-VM instance
+  tracking implemented; mixer audio output remains unrouted (tracked, silent).

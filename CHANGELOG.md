@@ -6,38 +6,30 @@ OpenMiles records notable changes using
 
 ## Release process
 
-- `build.zig.zon`'s `.version` is the single source of truth for the release
-  version. Bump it in the same commit as the change, never on the tag itself.
-- The tag check requires `v<version>` to match `.version` exactly and
-  `CHANGELOG.md` to contain `## [<version>]`; `## [Unreleased]` cannot
-  substitute. The workflow publishes that section verbatim and fails
-  publication if it is empty.
-- Before packaging, the workflow runs the `make lint` analysis gate and test
-  suite, cross-compiles the DLL, and checks for a 32-bit PE with core exports.
-- Published versions are immutable. Retry a pre-publication failure with
-  `workflow_dispatch` on the existing tag. Both dispatch and tag pushes
-  refuse tags with releases, preserving downloaded archives and their
-  recorded `SHA256SUMS`. Ship fixes as new versions.
-- Compatibility is per `-Dmss-version`. Each build swept by
-  `scripts/check_all_versions.sh` (`3`, `4`, `5`, `6.1`, `6.5`, `7`, `8`,
-  `9`) matches its reference `mss32.dll` with zero missing exports.
-  Preserving those counts preserves drop-in support for the same games.
-  A changed count below breaks compatibility for that MSS version. Document
-  it in **Breaking**.
-  `6` / `6.6` (66) and `6.0` (60) lack committed reference DLLs.
-  `scripts/check_header.py` checks them against the export table, and
-  `scripts/check_versions.py` requires every `-Dmss-version` value to be swept
-  or listed as unswept with a reason.
-- The first tagged release decides the stability promise. While the version is
-  `0.x`, SemVer promises nothing: a minor **or patch** bump may carry a
-  behavioural break (0.10.16 shipped a Zig-API break in a patch), and the
-  export table, not the version number, is the compatibility contract a
-  consumer checks (`make check-header`, `make check-versions`). A break of
-  either kind is named in its release's **Breaking** section with a migration
-  (before/after or replacement) rather than inferred from the bump digit.
-  Reaching `1.0` means every `-Dmss-version` surface, and the struct layouts
-  `mss.h` declares, are stable from there, and any later change to one is a
-  major bump with a Breaking section naming the version it affects.
+- `build.zig.zon`'s `.version` is the single source of truth; bump it in the
+  same commit as the change, never on the tag.
+- Tag check requires `v<version>` to match `.version` exactly and
+  `CHANGELOG.md` to have a non-empty `## [<version>]` (`## [Unreleased]`
+  cannot substitute); workflow publishes that section verbatim.
+- Before packaging, CI runs `make lint`, test suite, cross-compile, and checks
+  for a 32-bit PE with core exports.
+- Published versions are immutable. Retry pre-publication failures with
+  `workflow_dispatch` on the same tag; both dispatch and tag pushes refuse
+  already-released tags to preserve archives and `SHA256SUMS`. Ship fixes as
+  new versions.
+- Compatibility is per `-Dmss-version`. Swept builds
+  (`scripts/check_all_versions.sh`: `3`, `4`, `5`, `6.1`, `6.5`, `7`, `8`,
+  `9`) match reference `mss32.dll` with zero missing exports; lower counts
+  break compatibility and must be listed under **Breaking**. `6`/`6.6` (66)
+  and `6.0` (60) lack reference DLLs; `scripts/check_header.py` checks them
+  against the export table and `scripts/check_versions.py` requires every
+  value to be swept or listed unswept with a reason.
+- Under `0.x`, SemVer promises no stability: minor or patch bumps may break
+  behaviour (0.10.16 broke the Zig API in a patch). The export table is the
+  contract (`make check-header`, `make check-versions`). Name breaks and
+  migrations in **Breaking**. From `1.0`, every `-Dmss-version` surface and
+  `mss.h` struct layout is stable; changes require a major bump and
+  **Breaking** entry.
 
 ## [Unreleased]
 

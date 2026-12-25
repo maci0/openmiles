@@ -184,43 +184,17 @@ fn labelMatch(labels: []const u8, query: ?[*:0]const u8) bool {
     return false;
 }
 
-// The event-system state below (instances, id counter, cache, persists, label
-// limits, the system list and its variable tables) is process-global and
-// reachable from Miles entry points a game may call from any thread: the SDK
-// enumerates-then-acts from the main loop while a worker enqueues events (the
-// split root.zig's atomic "current driver" slots assume). No container is
-// safe under that: ArrayListUnmanaged append and StringHashMap put write a
-// length and capacity beside their storage, so two threads corrupt the heap;
-// nextId is a read-modify-write, so two instances share an id and the
-// resumable enumerate skips and repeats entries; the system list walk reads a
-// half-linked list and returns a freed system. One lock covers all of it.
-//
-// Lock order: this lock is outermost. The bank container duration/event
-// lookups below take soundbank's registry lock, and soundbank never calls
-// back here, so the order cannot cycle. It is the only lock this file takes,
-// and no public entry point is called while it is held.
+// Guards all process-global event-system state (instances, id counter, cache,
+// persists, label limits, system list, variable tables).
+// Lock order: outermost (soundbank registry lock may be taken inside; never
+// calls back here). Never call public entry points while held.
 var state_mutex: std.Io.Mutex = .init;
 
-/// Work units done by `MilesEnumerateSoundInstances` since it was last
-/// reset: one per binary-search probe past the cursor, one per entry the
-/// scan visits, one per `globMatch` attempt `labelMatch` runs for a
-/// visited entry plus one per `globMatch` loop step (star retries and
-/// '?' continuation skips and the trailing-star skip included), plus
-/// the query bytes `labelMatch` spans per visited entry and one
-/// labels-tokenize sweep (`labels.len`) per visited entry.
-/// Test-only work counter: it lets a test fail when enumeration
-/// rescans entries at or before the walk cursor, whatever path rescans
-/// them, and when the per-entry label work itself grows (e.g.
-/// re-tokenizing the query per entry is charged here, not hidden inside
-/// a visit; a glob body that rescans per retry on a long label moves
-/// the step charge, not only the attempt). `labelMatch` tokenizes
-/// labels once per entry into a stack cache (8 spans; per-term tokenize
-/// only past that), so its sweep charges once per entry. It runs on more
-/// than enumeration (stop/pause/resume share it), so the counter also
-/// moves there where nobody reads it. Incremented under `stateLock`;
-/// production code never reads it. `globMatch` itself also runs
-/// outside enumeration (its own unit tests), where the charge is
-/// unread.
+/// Test-only work counter for `MilesEnumerateSoundInstances` (and shared
+/// stop/pause/resume filtering): counts binary-search probes past the cursor,
+/// visited entries, `globMatch` attempts and loop steps, spanned query bytes,
+/// and per-entry label-tokenize sweeps (stack cache holds 8 spans).
+/// Incremented under `stateLock`; never read in production.
 pub var enumerate_for_test_visits: usize = 0;
 
 pub fn stateLock() void {

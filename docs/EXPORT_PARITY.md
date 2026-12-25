@@ -7,43 +7,33 @@ names exactly, including the stdcall byte count `@N`.
 ## Tooling
 
 `scripts/check_exports.py <ours.dll> <reference.dll> [--names-only] [--strict]`
-diffs the two export tables and reports MISSING / DECORATION-MISMATCH / EXTRA
-on stdout. Exit status: `0` tables match, `1` discrepancies found, `2` bad
-invocation (unknown flag, missing file, non-PE input), so CI gates on the
-status alone. `scripts/check_all_versions.sh [--strict]` sweeps every version;
-it writes the report to stdout and everything about the run to stderr, so
-piped stdout stays a well-formed table.
+reports MISSING / DECORATION-MISMATCH / EXTRA on stdout. Exit status: `0`
+match, `1` discrepancies, `2` bad invocation (unknown flag, missing file,
+non-PE input). `scripts/check_all_versions.sh [--strict]` sweeps all versions,
+writing the report to stdout and run info to stderr.
 
-Reference DLLs are not committed (`references/` is gitignored). The canonical
-per-version set the sweep uses is `REF_ENTRIES` in
-`scripts/check_all_versions.sh`: 3.6a, 4.0g, 5.0b, 6.1d, 6.5h, 7.0k, 8.0e,
-9.1d. The historical notes below diffed other point releases. A DLL
-circulating as `4.0h-mss32.dll` is byte-identical to 5.0h (its version
-resource says `5.0h`), so it is not a 4.0 reference; 4.0g is. 4.0d and 4.0e
-export the same as 4.0g; 4.0b only lacks `AIL_stream_ms_position` and
-`AIL_set_stream_ms_position`.
+Reference DLLs are gitignored (`references/`). Canonical sweep set
+(`REF_ENTRIES` in `scripts/check_all_versions.sh`): 3.6a, 4.0g, 5.0b, 6.1d,
+6.5h, 7.0k, 8.0e, 9.1d. Notes below diffed other point releases.
+`4.0h-mss32.dll` is byte-identical to 5.0h (version resource `5.0h`), not
+4.0; use 4.0g. 4.0d/4.0e match 4.0g; 4.0b only lacks
+`AIL_stream_ms_position` and `AIL_set_stream_ms_position`.
 
 ## Status
 
-**v6 MISSING: 0 / v7 MISSING: 0**. Every function in the real 6.1 and 7.x
-export tables is reproduced with matching stdcall decoration: version floors
-lowered to each symbol's true first appearance, and v6-specific entries added
-for the version-split functions. The 6.x-only exports with no implementation
-at all (`AIL_open_library`, `AIL_close_library`,
-`AIL_library_resource_filename`, `AIL_load_sample_attributes`,
-`AIL_save_sample_attributes`) are in `never_export`, so no build emits them;
-their implementations stay callable from the Zig tests and are fuzzed in
-`fuzz_all_test.zig`. `AIL_quick_load_named_mem` is a real v7 export (only v7
-emits it), not a `never_export` entry.
+**v6 MISSING: 0 / v7 MISSING: 0**. Real 6.1 and 7.x exports match with exact
+stdcall decoration. Unimplemented 6.x-only exports (`AIL_open_library`,
+`AIL_close_library`, `AIL_library_resource_filename`,
+`AIL_load_sample_attributes`, `AIL_save_sample_attributes`) are in
+`never_export`, remaining callable from Zig tests and `fuzz_all_test.zig`.
+`AIL_quick_load_named_mem` is a real v7-only export, not `never_export`.
 
 ## Calling-convention split (resolved)
 
-The real DLL exports the public RIB-interface and DLS APIs as **undecorated
-__cdecl** (12 `RIB_*` + 9 `DLS*`); the AIL_* surface, the RIB
-provider-management calls and `DLSMSSGetCPU` stay **__stdcall/decorated**.
-Reproduced via callconv(.c) on those 21 functions plus a `.cdecl` flag on
-their export targets. No .DEF file is needed: Zig emits the bare name for
-cdecl.
+Public RIB-interface and DLS APIs export as **undecorated __cdecl** (12
+`RIB_*` + 9 `DLS*`); `AIL_*`, RIB provider-management, and `DLSMSSGetCPU` stay
+**__stdcall/decorated**. Implemented via `callconv(.c)` and `.cdecl` export
+flags (no `.DEF` file needed).
 
 ## Result: v5 / v6 / v7 / v8 / v9 are byte-for-byte exact (historical runs)
 
@@ -129,29 +119,19 @@ EXTRA falls into two groups:
    forcing EXTRA to 0 against one sub-version would *reduce* fidelity to the
    others.
 
-2. **Never emitted.** `never_export` in `src/main.zig` lists 36 names. 32 are
-   in no Miles DLL or SDK header: 11 first-generation mistakes, 9 wrong-name
-   duplicates (the real Miles export exists under a different name and is
-   emitted, so MISSING stays 0), and 12 v6 "resource library",
-   sample-attribute-persistence, and `*_attribute`/`*_preference` spellings
-   the real DSP-property surface never used. The other 4 are real later-5.0
-   exports absent from 5.0b, the v5 build's reference: `AIL_input_open` and
-   `AIL_input_close` (5.0g..5.0r) and the `*_3D_sample_float_distances` pair
-   (5.0m..5.0r). Their implementations stay callable from the Zig tests, which
-   link the module directly; a C harness resolving one by name through
-   `GetProcAddress` does not find it. Harnesses that still name a
-   `never_export` entry load it with `LOAD_FUNC_OPT` in `tests/test_utils.h`
-   and skip the section when the symbol is absent
+2. **Never emitted.** `never_export` in `src/main.zig` lists 36 names: 32 in
+   no Miles DLL or SDK header (11 first-gen mistakes, 9 wrong-name duplicates
+   whose real export exists so MISSING stays 0, 12 unused v6 resource-library /
+   sample-attribute-persistence / `*_attribute`/`*_preference` spellings), and
+   4 real later-5.0 exports absent from 5.0b (`AIL_input_open`,
+   `AIL_input_close` from 5.0g..5.0r; `*_3D_sample_float_distances` from
+   5.0m..5.0r). All remain callable from Zig tests; C harnesses skip absent
+   symbols via `LOAD_FUNC_OPT` in `tests/test_utils.h`
    (`AIL_ASI_provider_attribute` in `tests/rib_test.c`,
-   `AIL_set_timer_user_data` in `tests/full_suite.c`), so they still run
-   against a current DLL. The wrong-name MIDI spellings
-   (`AIL_open_midi_driver`, `AIL_close_midi_driver`) appear in the harnesses
-   only in comments explaining why the exported XMIDI-spelled pair is loaded
-   instead.
-
-   `RIB_MAIN` needs no suppression: it was a wrong-name duplicate (real
-   plugins export `RIB_Main`, the host exports `MIX_RIB_MAIN`) and was renamed
-   rather than dropped, so it is not in the table at all.
+   `AIL_set_timer_user_data` in `tests/full_suite.c`). Wrong-name MIDI
+   spellings (`AIL_open_midi_driver`, `AIL_close_midi_driver`) appear only in
+   harness comments. `RIB_MAIN` was renamed rather than suppressed (real
+   plugins export `RIB_Main`, host exports `MIX_RIB_MAIN`).
 
 **EXTRA bounding.** Using a presence map over *all* 148 reference DLLs
 (per-function set of major versions it appears in), every target was bounded

@@ -1,28 +1,15 @@
-//! Unit and behavior tests for the engine and the C-ABI wrappers.
-//!
-//! A test drives a real exported entry point and asserts the value the SDK
-//! documents it returns, or a documented state transition (a status word, a
-//! write-then-read-back, a buffer parsed byte by byte). "Did not crash"
-//! belongs in fuzz_test.zig / api_coverage_test.zig, which reach every symbol
-//! and every shape of bad input; that is not the standard here.
+//! Unit/behavior tests for engine and C-ABI wrappers (assert SDK return
+//! values and state transitions; crash-only fuzzing lives in fuzz_test.zig /
+//! api_coverage_test.zig).
 //!
 //! Conventions:
-//!   * `testing.allocator` everywhere, so a leak fails the test that leaked.
-//!     Exceptions are named in place (fixtures handing a pointer to
-//!     process-global state, platform paths that only resolve off-device).
-//!   * No sleeps in place of a poll. A value that advances with the clock is
-//!     polled to a bound, then asserted, so a swallowed sleep error cannot
-//!     pass a stalled clock and a slow machine cannot fail.
-//!   * A global the API promises to outlive the test (preferences, the redist
-//!     directory, the file callbacks) is restored through `defer`: every test
-//!     in the binary shares it.
-//!   * Fixtures are built from known bytes, so the expected value is written
-//!     out, not recomputed by the code under test.
+//!   * `testing.allocator` unless noted in place.
+//!   * Poll clock-driven state to a bound rather than sleeping.
+//!   * Restore shared globals (prefs, redist dir, file callbacks) via `defer`.
+//!   * Build fixtures from known bytes; write expected values directly.
 //!
-//! Related: fuzz_test.zig and fuzz_native_test.zig (random/adversarial input,
-//! crash-only), api_coverage_test.zig (every export reached once),
-//! rib_test.zig (registry ordering), engine_test_root.zig (test blocks inside
-//! the engine modules).
+//! Related: fuzz_test.zig, fuzz_native_test.zig, api_coverage_test.zig,
+//! rib_test.zig, engine_test_root.zig.
 
 const std = @import("std");
 const testing = std.testing;
@@ -8139,22 +8126,10 @@ test "concurrent group walks and 2D handle churn do not tear the registry" {
 }
 
 test "preferences survive concurrent read-modify-write setters" {
-    // Two guarantees pinned here. setPreference is a plain atomic Xchg
-    // (root.zig): it guarantees no torn value and that the returned
-    // previous value is the one actually replaced, but it is not a CAS,
-    // so a caller-side get/+1/set pair cannot be made exact through the
-    // public API alone. The unguarded form lost updates whenever two
-    // threads read the same value before either wrote (measured: 15877
-    // of 20000 under load; 16599 in another run), so asserting its exact
-    // total flaked on scheduling, not on atomicity. The setPreference
-    // phase therefore pins atomicity: each thread writes only values in
-    // its own band and checks every read/previous value is a whole
-    // written value (an initial 0 or another thread's encoded value); a
-    // torn or non-atomic store would surface a value no thread wrote,
-    // and the final value must be one complete write, never a blend.
-    // Each setter then increments through addPreference's CAS loop and
-    // the exact total is counted. 400 is past every named Pref slot, so
-    // no other test reads it.
+    // Pins two guarantees: `setPreference` is an atomic Xchg (no torn values;
+    // distinct per-thread bands check every read/previous/final value is a
+    // whole write, not a blend), while `addPreference` uses a CAS loop for
+    // exact increments. Slot 400 is past every named Pref slot.
     const slot: u32 = 400;
     defer _ = openmiles.setPreference(slot, openmiles.getPreference(slot));
     _ = openmiles.setPreference(slot, 0);

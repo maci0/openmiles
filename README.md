@@ -94,34 +94,26 @@ only `mss32` and `include/mss.h`, skipping unused harness links.
 verifies each declared `test "name"` appears in one of the two test binaries
 so missing imports cannot silently omit tests.
 
-`make lint` checks tool versions before running and names missing tools.
-Besides Zig it needs Python 3.12 (`PYTHON_VERSION` in the Makefile,
-`python3` or `python` on PATH),
+`make lint` checks tool versions and reports missing tools. Required: Zig,
+Python 3.12 (`PYTHON_VERSION` in Makefile, `python3`/`python` on PATH),
 [ruff](https://docs.astral.sh/ruff/) 0.17.6,
-[yamllint](https://github.com/adrienverge/yamllint) 1.38.0 and
-[shellcheck](https://www.shellcheck.net/) 0.9.0 to lint `scripts/` and the
-workflows. `make setup-tools` uses `uv` to install the two Python linters in
-`.venv-tools/`. Make adds that venv to its recipes' PATH automatically.
+[yamllint](https://github.com/adrienverge/yamllint) 1.38.0, and
+[shellcheck](https://www.shellcheck.net/) 0.9.0. `make setup-tools` installs
+the two Python linters into `.venv-tools/` via `uv` (Make prepends it to
+recipe PATHs).
 
-CI uses the same pins. It verifies the Zig release archive for the
-`build.zig.zon` version against the Makefile's
-`ZIG_LINUX_SHA256`/`ZIG_WINDOWS_SHA256` before unpacking. Both workflows
-likewise verify ShellCheck and uv tarballs against `SHELLCHECK_SHA256` and
-`UV_SHA256` before unpacking. The verified uv installs Ruff and yamllint via
-`uv pip install --require-hashes` from `scripts/requirements-tools.txt`,
-which pins every artifact hash and has digest `TOOLS_REQUIREMENTS_SHA256`.
-`make lint` checks `zig fmt`, shellchecks `scripts/*.sh` and every `run:` block
-in `.github`, lints `.github`, and asserts that every declaration in
-`src/mss.h` agrees with the export table for each `-Dmss-version` (return type,
-argument count, calling convention, version range, struct layout). `src/mss.h`
-is a documented core subset, so undeclared symbols are reported as a coverage
-count, not a failure; their per-symbol status is in
-[docs/API_STATUS.md](docs/API_STATUS.md).
+CI pins and SHA-256-verifies Zig (`ZIG_LINUX_SHA256`/`ZIG_WINDOWS_SHA256`),
+ShellCheck (`SHELLCHECK_SHA256`), and `uv` (`UV_SHA256`) before unpacking,
+then installs Ruff and yamllint with `--require-hashes` from
+`scripts/requirements-tools.txt` (`TOOLS_REQUIREMENTS_SHA256`). `make lint`
+runs `zig fmt`, shellcheck (`scripts/*.sh` and `.github` `run:` blocks),
+yamllint, and `src/mss.h` vs export-table parity across every `-Dmss-version`
+(undeclared symbols are reported as a coverage count; status in
+[docs/API_STATUS.md](docs/API_STATUS.md)).
 
-Every gate under `scripts/` follows one contract: `-h`/`--help` prints its
-usage; findings and the summary go to stdout; a missing tool or unreadable file
-goes to stderr as the error that stopped it; exit 0 is a pass, 1 a check
-failure, 2 a bad invocation. `make help` lists each gate and what it asserts.
+Every `scripts/` gate supports `-h`/`--help`, writes findings/summary to
+stdout, errors to stderr, and exits `0` (pass), `1` (failure), or `2` (bad
+invocation). `make help` lists each gate.
 
 ### Running a subset of the tests
 
@@ -580,28 +572,19 @@ resolution. Other environment variables have no effect.
 | `TMPDIR` | an absolute directory path of at most 778 bytes | unused on Windows, the game directory on other systems | Where the in-memory ASI plugin image is unpacked before it is loaded |
 | `TMP`, then `TEMP` (Windows only) | a directory path, at most 259 UTF-16 units | the user profile directory | The same directory on Windows, through `GetTempPathW`; a `%TEMP%` too long to hold the image name is reported and the image goes to the game directory |
 
-Windows ignores `TMPDIR`. Other platforms ignore `TMP` and `TEMP`. On
-Windows `GetTempPathW` picks the first usable of `TMP`, `TEMP`, and the user
-profile directory; setting `TMPDIR` there has no effect, and setting `TMP`
-or `TEMP` on other platforms has none. Precedence among the environment,
-the build default, and the game-directory fallback is: a valid exported
-value wins, an invalid exported value is reported and leaves the default in
-place, and an unset variable uses the default.
+Windows ignores `TMPDIR`; other platforms ignore `TMP`/`TEMP`. On Windows
+`GetTempPathW` chooses the first usable of `TMP`, `TEMP`, and the user profile
+directory. Precedence: a valid exported value wins; an invalid exported value
+is reported on stderr and leaves the default in place; unset uses the default.
 
-An `OPENMILES_DEBUG` value outside that set (including an empty one) is
-reported on stderr and leaves the default in place, rather than silently
-meaning off; the resolved-configuration line below is still printed, so the
-default that stayed in place is visible beside the refusal. A rejected
-`TMPDIR` is reported only on the first open that consults it; later opens in
-the same process fall back silently. A `TMPDIR` that is empty, too long, or not absolute is reported the
-same way and the image goes to the game directory instead. An accepted
-temporary directory that proves unusable (the platform resolves none, it leaves
-no room for the image name under the path limit, or the image cannot be
-written there) is also reported on stderr: each case ends with the image
-unpacked into the game directory, and an operator whose `TMPDIR` is wrong
-would otherwise never learn why. On Windows the report names the cause it
-found, distinguishing a `%TEMP%` that does not fit `MAX_PATH`, one that will
-not convert to a path this build can use, and no temporary directory at all.
+An invalid `OPENMILES_DEBUG` (including empty) is reported on stderr and
+leaves the default in place, printing the resolved-configuration line beside
+it. An invalid `TMPDIR` (empty, too long, or relative) is reported only on the
+first open consulting it and falls back to the game directory; later opens fall
+back silently. An accepted temp dir that fails (absent, no room for image name
+under the path limit, or unwritable) also reports on stderr and falls back to
+the game directory (on Windows, naming whether `%TEMP%` exceeded `MAX_PATH`,
+failed path conversion, or was absent).
 
 `-Dmss-version` and `-Doptimize` are build-time options (`zig build --help`),
 not runtime configuration: the shipped DLL is the same build everywhere, and

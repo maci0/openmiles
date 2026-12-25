@@ -1,44 +1,21 @@
 //! Live/released handle-address registries for repeat-close forgiveness.
 //!
-//! Leaf module: imports only std, plus the allocator the caller passes
-//! in, so engine files that must not import the root hub (input.zig,
-//! redbook.zig) reach the claim without a back edge. Same leaf pattern as
-//! clock.zig and ma_result.zig. `root.zig` re-exports
-//! `HandleKind`, `trackLiveHandle` and `claimHandleRelease` under their
-//! public names, bound to `global_allocator`; the registry state itself
-//! lives here, so every caller names the one registry.
-//!
-//! The backing storage is fixed and process-lifetime: the registries
-//! allocate only from their own process-stable allocator (see
-//! `registry_allocator` below), never a caller's. A per-test
-//! (leak-checked) allocator would report the registries' growth as
-//! that test's leaks and, once that allocator is gone, leave the maps
-//! pointing into freed memory for the next test to dereference. The
-//! caller allocator is therefore unused by the registry; it stays in
-//! the signatures so callers keep naming the allocator their handle
-//! was created with.
+//! Leaf module (same pattern as clock.zig/ma_result.zig) so engine files
+//! avoid importing root.zig; `root.zig` re-exports `HandleKind`,
+//! `trackLiveHandle`, and `claimHandleRelease` bound to `global_allocator`.
+//! Backing storage is process-lifetime from `registry_allocator` (caller's
+//! allocator is unused and kept only for signature stability).
 
 const std = @import("std");
 const log = @import("logger.zig").log;
 
 const io: std.Io = std.Io.Threaded.global_single_threaded.io();
 
-/// Released handle addresses (samples, 3D samples, filters, timers,
-/// inputs), each tagged by kind. A close claims its handle by unlinking
-/// its address here under `mutex`, so a repeated close (retried teardown,
-/// an SDK path that also runs the game's, two threads) finds the address
-/// already gone and stops instead of freeing freed memory again.
-/// The comparison is by address value only, never a dereference: the
-/// handle being closed is already freed, and its fields are gone. Each set
-/// is bounded by its cap; eviction drops the oldest entry, so neither set
-/// can grow without bound.
-///
-/// Both sets are hash maps keyed by (kind, address) with an intrusive FIFO
-/// list through the map values, so track, claim, and eviction are O(1):
-/// at the 8192 caps the scan-and-shift lists this replaced charged ~4096
-/// compares per create/close plus an 8191-entry memmove per eviction, on
-/// every sample/filter/stream alloc and release. Node slots recycle
-/// through a free list, so steady-state track/claim allocate nothing.
+/// Tagged handle addresses (by value, never dereferenced). A close unlinks
+/// its address under `mutex` so repeat closes stop instead of double-freeing.
+/// Each set is a capped hash map with an intrusive FIFO list (O(1) track,
+/// claim, and oldest-first eviction; recycled node slots avoid steady-state
+/// allocation).
 pub const HandleKind = enum { sample, sample_3d, filter, timer, input, redbook, mem_stream, asi_stream, event_construct, provider };
 var mutex: std.Io.Mutex = .init;
 

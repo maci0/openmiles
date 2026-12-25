@@ -321,88 +321,22 @@ const OpenmilesModule = struct {
     tsf: *std.Build.Module,
 };
 
-// C sources compile with warnings as errors. Beyond -Wall -Wextra, the
-// correctness and portability groups the tree passes: -Wpedantic (outside
-// c99), -Wshadow (a variable hiding another), the two prototype groups
-// (declarations not matching a header), -Wvla (stack arrays of unknown size),
-// -Wformat=2 (format string not matching its arguments), -Wwrite-strings
-// (string literal written through a mutable pointer), -Wenum-conversion (enum
-// changing width under a value), -Winit-self (initializer reading its own
-// storage), -Wredundant-decls (declaration repeated in one scope),
-// -Wnested-externs (function defined inside an extern block), -Wpointer-arith
-// (arithmetic on void* or a function pointer), -Wjump-misses-init (jump over
-// an initialization), -Wtautological-compare (always true or false
-// comparison), -Wnull-dereference (load through a known-null pointer),
-// -Wmisleading-indentation (statement indented as if guarded, the goto-fail
-// shape), -Wstrict-aliasing=2 (access through an incompatible type),
-// -Wshadow-all (a local hiding any outer name; stricter than -Wshadow, which
-// clang only applies above), -Wunused and its but-set-variable/parameter
-// siblings (dead stores), -Wmissing-declarations (definition with no header
-// declaration), -Wdate-time (__DATE__/__TIME__ expanding into an image),
-// -Wtautological-bitwise-compare and -Wself-assign (comparison or assignment
-// that changes nothing), -Wassign-enum (enum value assigned through the wrong
-// type), -Wconstant-conversion, -Widiomatic-parentheses and -Wbool-conversion
-// (value silently changed by folding or grouping), -Wnonnull (null where an
-// attribute forbids it), -Wstack-protector (function lacking the canary the
-// caller assumes), -Wconditional-uninitialized (maybe-uninitialized reads),
-// -Wnarrowing, -Wint-conversion and -Wfloat-overflow-conversion (not
-// -Wconversion/-Wsign-conversion: vendored miniaudio.h trips those wholesale,
-// so enabling them would silence the signal in the vendored headers too),
-// -Wenum-compare-switch, -Winfinite-recursion, -Wover-aligned, -Wextra-semi
-// (empty declaration after a qualifier macro), -Wshift-sign-overflow (signed
-// shift into the sign bit), -Wformat-security (non-literal format string),
-// -Wint-to-pointer-cast/-Wpointer-to-int-cast (int/pointer cast that
-// truncates or fabricates), -Wshadow-field (a local hiding a struct field),
-// -Wsizeof-pointer-memaccess (sizeof a pointer where the pointee was meant),
-// -Wzero-as-null-pointer-constant (0 where NULL was meant), -Warray-bounds
-// (index provably outside its array), -Walloca (alloca's unbounded stack
-// allocation, which -Wvla does not cover), and -Wstrict-overflow at 5, the
-// strictest level: at 2 a signed overflow is flagged only where the
-// optimizer already assumes it cannot happen, at 5 wherever the type range
-// shows it may. All three pass c_impl.c (vendored headers included) and
-// every harness TU as shipped.
+// C sources compile with -Werror beyond -Wall -Wextra. No
+// -Wconversion/-Wsign-conversion (vendored miniaudio.h trips them wholesale);
+// -Wstrict-overflow=5 flags any signed overflow the type range allows (not just
+// optimizer-proven level 2).
 //
-// The tests/*.c harnesses compile under the wider c_flags_harness: they
-// include no vendored implementation header, so the groups miniaudio.h/tsf.h
-// trip wholesale (float equality, float-to-int conversion, alignment-raising
-// casts, implicit narrowing, double promotion, const-dropping casts,
-// unannotated fall-through, missing format attribute, comma misuse, undef
-// macros, bad-function casts, incompatible function-type casts, switch-enum
-// coverage) are errors there, not noise from code this tree does not
-// maintain. The public header gate (check_header.py) and the documentation
-// snippets (check_examples.py) compile mss.h alone with the same wider set,
-// so a construct a consumer copying the header would hit fails here. c_impl.c
-// defines the vendored headers and stays on the narrower set: widening it
-// would fail on their lines, not ours.
+// tests/*.c harnesses, check_header.py, and check_examples.py use the stricter
+// c_flags_harness (no vendored implementation headers). c_impl.c includes the
+// vendored headers and stays on c_flags.
 //
-// -Wstrict-overflow concerns the build, not the source: a signed overflow
-// that is undefined only once the optimizer assumes it cannot happen. At -O0
-// it is a plain overflow. Level 5 flags every overflow the type range shows
-// may happen, not only the optimizer-proven ones level 2 catches.
+// -D_FORTIFY_SOURCE=2 requires optimization and is added only for non-Debug
+// compiles (cFlagsFor); glibc's features.h warns at -O0, failing -Werror.
 //
-// -D_FORTIFY_SOURCE=2 enables libc's checked variants (a bounds-known
-// memcpy/strcpy traps instead of overrunning). It needs optimization, so only
-// non-Debug compiles get it (cFlagsFor below): at -O0 it does nothing on musl
-// or Windows, but glibc's features.h emits `#warning _FORTIFY_SOURCE requires
-// compiling with optimization`, which -Werror turns into failure of every C
-// translation unit on a glibc target (an explicit `-Dtarget=x86_64-linux-gnu`
-// Debug build broke while the musl test target masked it). `zig build test`'s
-// C compiles get it on non-Debug builds too, so the error set is otherwise
-// the same in Debug.
-//
-// Counter-flags, each for vendored code or the host, never our source:
-// -Wno-c11-extensions (tml.h declares an anonymous union),
-// -Wno-format-nonliteral (miniaudio.h passes a format string through a
-// parameter), -Wno-gcc-install-dir-libstdcxx, and on c_impl.c only
-// -Wno-null-pointer-subtraction (vendored tsf.h computes struct member
-// offsets via ((struct tsf_region*)0)->FIELD pointer math).
-//
-// -Wno-gcc-install-dir-libstdcxx concerns the host: the bundled clang warns
-// when two GCC installations share a prefix, because a future clang would
-// pick the libstdc++-bearing one over today's, and with -Werror that fails
-// every C translation unit on a multi-GCC host. Nothing here includes a C++
-// header, so the pick cannot change a compile. Drop it when the pinned clang
-// stops warning, or when a C++ translation unit joins the build.
+// Vendored/host counter-flags: -Wno-c11-extensions (tml.h anonymous union),
+// -Wno-format-nonliteral (miniaudio.h), -Wno-gcc-install-dir-libstdcxx
+// (bundled clang warns on multi-GCC hosts; drop when clang stops or C++ joins),
+// and on c_impl.c only -Wno-null-pointer-subtraction (tsf.h offset math).
 const c_flags = [_][]const u8{
     "-std=c99",                    "-Wall",                       "-Wextra",                         "-Werror",
     "-Wpedantic",                  "-Wno-c11-extensions",         "-Wshadow",                        "-Wstrict-prototypes",
@@ -783,39 +717,19 @@ pub fn build(b: *std.Build) void {
     mod.addImport("tsf_c", tsf_mod);
     mod.addImport("build_options", build_opts_mod);
 
-    // Shared library: drop-in replacement for mss32.dll (Miles Sound System).
+    // Shared library (drop-in mss32.dll replacement).
+    // PE hardening: stack canaries plus LLD DYNAMIC_BASE/NX_COMPAT (asserted by
+    // release.yml). Zig 0.17.1 has no Control Flow Guard option; release.yml
+    // asserts GUARD_CF is clear. Re-check all three on Zig bumps.
     //
-    // PE hardening: the canary from stack_canaries plus what LLD sets itself,
-    // DYNAMIC_BASE and NX_COMPAT, which release.yml asserts on the built DLL
-    // before publishing. Zig 0.17.1 has no option for Control Flow Guard, the
-    // third PE bit (no guard_cf/control-flow field in std.Build.Module or the
-    // linker target), so the DLL ships without it and release.yml asserts
-    // GUARD_CF is clear. Re-check all three on a Zig bump.
-    //
-    // Reproducibility, verified by building twice from different paths and
-    // under different TZ/LC_ALL: the PE Time/Date field is an image-content
-    // hash, not a clock ("This is a reproducible build file hash, not a
-    // timestamp" per objdump), so it is identical across builds; zig ignores
-    // SOURCE_DATE_EPOCH for it. The remaining path carrier was the
-    // CodeView/PDB directory: .strip drops the CodeView record (the Debug
-    // Directory entry remains, pointing at an all-zero .buildid record), and
+    // Reproducibility (ReleaseFast/ReleaseSafe): PE Time/Date is a content
+    // hash (SOURCE_DATE_EPOCH ignored). `.strip` drops CodeView records;
     // release.yml and package_release.sh assert no CodeView/debug section
-    // survives in the shipped bytes rather than trusting the flag. This holds
-    // for the stripped release modes (ReleaseFast; ReleaseSafe verified the
-    // same way). Debug is not byte-reproducible: zig 0.17.1 numbers anonymous
-    // comptime declarations in parallel-codegen order, so two Debug builds
-    // differ in __anon_N symbol names even from one path, and the CodeView
-    // GUID derives from the compile directory. No build option controls
-    // either; nothing shipped or compared is Debug. The COFF import
-    // library emitted beside the DLL (lib/mss32.lib on Windows) is built
-    // from the same stripped link and verified byte-identical across
-    // paths in `make check-repro`; its members carry no path or clock.
+    // survives. Debug is not reproducible (__anon_N codegen order, CodeView
+    // GUID path). COFF import lib (lib/mss32.lib) is verified byte-identical
+    // in `make check-repro`.
     //
-    // Stack canaries: .stack_protector is set on this library's root module
-    // and on c_impl. The imported openmiles/ma/tsf modules' flag has no effect
-    // (verified: setting it on them alone leaves the ReleaseFast DLL
-    // byte-identical), so the root module's setting is what reaches the
-    // linked image; it is left off the imports rather than duplicated.
+    // `.stack_protector` only takes effect on the root module and `c_impl`.
     const lib = b.addLibrary(.{
         .name = "mss32",
         .linkage = .dynamic,
@@ -864,21 +778,9 @@ pub fn build(b: *std.Build) void {
 
     lib.root_module.addObject(c_impl);
 
-    // Full RELRO on ELF, stated rather than left to the linker default.
-    // Compile.link_z_relro defaults true, yet Debug ELF builds ship no
-    // GNU_RELRO segment even with it set (verified on zig 0.17.1: a default
-    // Debug .so and test binaries have BIND_NOW but no RELRO, and the link
-    // line carries no -z relro at all), so it guarantees nothing in Debug.
-    // ReleaseFast is verified to carry GNU_RELRO + BIND_NOW (readelf on the
-    // shipped .so and native_rib_test); stating the flag keeps the shipped
-    // mode from depending on an optimize-mode default a Zig bump could
-    // flip. No-op on PE (see above on PE hardening).
-    //
-    // Non-executable stack: Zig 0.17.1's Compile step has no noexecstack
-    // field; GNU_STACK comes from the assembler/linker default. Verified on
-    // the ReleaseFast ELF image: GNU_STACK is RW, not RWE. Stated so a Zig
-    // bump changing the default fails review of this comment instead of
-    // silently shipping an RWE stack.
+    // Explicit full RELRO on ELF (no-op on PE). In Zig 0.17.1 Debug ELF omits
+    // GNU_RELRO despite default true; ReleaseFast has GNU_RELRO + BIND_NOW and
+    // RW GNU_STACK (no noexecstack field exists; re-check on Zig bumps).
     lib.link_z_relro = true;
     // (No lib.pie: Zig 0.17.1 refuses -fPIE on a dynamic library outright:
     // "dynamic libraries cannot be position independent executables". The

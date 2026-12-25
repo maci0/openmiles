@@ -1,17 +1,9 @@
-//! Integration harness for real dynamic-plugin discovery (the RIB dlopen path
-//! the `zig build test` binary cannot exercise: it links musl statically, where
-//! dlopen always fails). Mirrors tests/rib_test.c: after scanning ./plugins, a
-//! provider must load and register the mock plugin's "ASI digital audio
-//! engine" with its "Input data type" token (tests/mock_asi.c), else exit
-//! non-zero. Run from zig-out/bin after `zig build install-harness` (a plain
-//! `zig build` installs only the library, header and import library, so the
-//! plugin beside a stale executable stays stale until that step re-runs).
-//!
-//! CLI as in tests/test_utils.h: -h/--help prints usage on stdout, exit 0;
-//! --version prints the version on stdout, exit 0; an unknown option or
-//! surplus argument prints usage on stderr, exit 2. Report on stdout,
-//! run-stopping diagnostics on stderr. Exit status: 0 the run completed, 1 a
-//! check failed, 2 bad invocation.
+//! Integration harness for dynamic-plugin discovery via dlopen (cannot run
+//! in static-musl `zig build test`). Scans ./plugins for mock "ASI digital
+//! audio engine" / "Input data type" (tests/mock_asi.c). Run from zig-out/bin
+//! after `zig build install-harness`.
+//! CLI (tests/test_utils.h): -h/--help and --version exit 0 on stdout; bad
+//! args exit 2 on stderr. Exit 0 pass, 1 check failed, 2 bad invocation.
 
 const std = @import("std");
 const builtin = @import("builtin");

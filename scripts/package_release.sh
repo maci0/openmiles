@@ -1,37 +1,19 @@
 #!/usr/bin/env bash
-# Package the built Windows DLL into the release archive.
+# Package zig-out/bin/mss32.dll (x86-windows ReleaseFast 32-bit PE) into the
+# release archive.
 #
 #   Usage: scripts/package_release.sh <output.zip> [<sha256sums>]
 #
-# Reads zig-out/bin/mss32.dll (build it first with
-# `zig build -Dtarget=x86-windows -Doptimize=ReleaseFast`).
+# Optional <sha256sums> records every archive entry in archive order. Always
+# writes <output.zip>.sha256 beside the zip.
+# Reproducible: fixed entry order, single mtime (SOURCE_DATE_EPOCH or HEAD
+# commit time), single mode, `zip -X` (strips uid/gid/extended timestamps),
+# and BUILDINFO.txt from build.zig.zon + epoch (no host data). Works with GNU
+# and BSD digest/touch tools.
 #
-# The optional second argument receives a SHA256SUMS of every archive entry, in
-# archive order, and nothing else (written from the same list, since a name the
-# archive lacks fails `sha256sum -c`). Those digests cover the files inside the
-# zip, so the archive's own digest is always written beside it as
-# <output.zip>.sha256, and the release publishes it next to the zip.
-#
-# Identical inputs give a byte-identical archive: entries are staged in the
-# explicit order below, not glob order; every entry gets one mtime
-# (SOURCE_DATE_EPOCH, default the HEAD commit time) and one mode; `zip -X` omits
-# the uid/gid and extended-timestamp fields that record the host. GNU and BSD
-# digest and timestamp tools (`shasum`, `touch` without `-d`) give the same
-# bytes.
-#
-# Generate BUILDINFO.txt with the shipped DLL's compiler, target and optimize
-# mode for rebuilds. Use build.zig.zon and the epoch instead of host data
-# to keep it reproducible.
-#
-# Before staging, the DLL must be the 32-bit PE the x86-windows ReleaseFast
-# cross-compile produces: any build can leave a file at zig-out/bin/mss32.dll.
-#
-# Exit status: 0 archive written, 1 packaging failed, 2 bad invocation.
-# Bash for packaging: `set -o pipefail` and arrays are bashisms, and under
-# dash/sh (how print_test_skips.sh is called) the `set` line died without
-# naming the shell. This guard uses syntax every sh parses, and sits after
-# the POSIX-only --help/--version answers below so those work under sh too
-# (`sh scripts/package_release.sh --help`).
+# Exit: 0 ok, 1 failure, 2 bad invocation.
+# Requires bash (`set -o pipefail`, arrays); guard sits after POSIX
+# --help/--version answers so `sh scripts/package_release.sh --help` works.
 set -eu
 cd "$(dirname "$0")/.." || exit 1
 

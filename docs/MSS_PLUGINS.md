@@ -103,13 +103,10 @@ On consoles like PS2, Xbox, and Wii, providers often managed specific hardware D
 ### How It Works
 
 `AIL_startup()` registers the built-in ASI provider as `"ASI codec"` and
-`"ASI stream"`. Games can find it with
-`RIB_enumerate_providers("ASI stream", ...)` before calling `AIL_open_stream`,
-which decodes supported formats with miniaudio. OpenMiles also scans and loads
-external `.asi`, `.m3d`, and `.flt` files in the game directory (and the
-redist directory set with `AIL_set_redist_directory`). Those supplement the
-built-in provider; the decoder behind `AIL_open_stream` always uses miniaudio,
-so an external `.asi` never takes over that call.
+`"ASI stream"` for `RIB_enumerate_providers` queries. External
+`.asi`/`.m3d`/`.flt` files in the game and redist directories
+(`AIL_set_redist_directory`) supplement it, but `AIL_open_stream` always
+decodes through miniaudio.
 
 ### Coverage Matrix
 
@@ -132,34 +129,27 @@ so an external `.asi` never takes over that call.
 | Environmental Reverb | `Mssreverb.flt` | Not implemented as a `.flt` plugin | Per-sample reverb available via `AIL_set_sample_reverb` (ma_delay_node) |
 | General DSP | `Mssdsp.flt` | Not implemented | An external `.flt` can supplement the provider |
 
-Open the built-in low-pass filter with `AIL_open_filter`. It supports
-real-time cutoff (20 Hz to the driver's Nyquist) and order control via
-`AIL_filter_attribute` (6.x only, `MSS_BEFORE(67)` in `src/mss.h`).
-The v7+ `AIL_filter_property` takes the provider handle the filter was
-opened for, name and before/new/after triplet. It applies the same clamping
-and returns 0, or 2 for an unknown property
-or a provider without an open filter. `AIL_sample_stage_property` does the
-same for the sample's attached filter at `SP_FILTER_0..7`.
+Open the built-in low-pass filter with `AIL_open_filter` (cutoff 20 Hz to
+driver Nyquist, order). 6.x uses `AIL_filter_attribute` (`MSS_BEFORE(67)` in
+`src/mss.h`). v7+ uses `AIL_filter_property` (provider handle, name,
+before/new/after triplet; returns 0, or 2 for unknown property or no open
+filter); `AIL_sample_stage_property` does the same for `SP_FILTER_0..7`.
 `AIL_enumerate_*_properties` fills Cutoff and Order `RIB_INTERFACE_ENTRY`
-records with a name, index token, and `RIB_FLOAT` subtype.
+records (name, index token, `RIB_FLOAT`).
 
-No Miles release exported 6.x `AIL_set_sample_filter` or
-`AIL_set_filter_attribute`, so both are in `never_export`. No build exports
-sample filter attachment. The exported 6.x setters
-(`AIL_set_filter_preference`, `AIL_set_filter_sample_preference`,
-`AIL_set_filter_stream_preference`) operate on attached filters, and the
-6.x getters (`AIL_filter_sample_attribute`, `AIL_filter_stream_attribute`)
-read them, but nothing exported attaches one first, so an external caller
-reaches the attached-filter paths only through the internal
-`AIL_set_sample_filter` that tests call directly.
-`AIL_set_sample_low_pass_cut_off` (v6.5+) stores the normalized cutoff,
-forwards it if a filter is attached, and drives a built-in per-sample
-low-pass node otherwise, so external callers get filtered audio without
-attaching a filter. See
-[docs/API_STATUS.md](API_STATUS.md) for the per-function list and
-`src/mss.h` for the declarations.
+6.x `AIL_set_sample_filter` and `AIL_set_filter_attribute` are in
+`never_export`; no build exports sample filter attachment. Exported 6.x
+setters (`AIL_set_filter_preference`, `AIL_set_filter_sample_preference`,
+`AIL_set_filter_stream_preference`) and getters (`AIL_filter_sample_attribute`,
+`AIL_filter_stream_attribute`) require an attached filter, reachable externally
+only via internal `AIL_set_sample_filter` (tests). `AIL_set_sample_low_pass_cut_off`
+(v6.5+) stores normalized cutoff, forwards to any attached filter, and drives
+the built-in per-sample LPF otherwise. See [docs/API_STATUS.md](API_STATUS.md)
+and `src/mss.h`.
 
-Per-sample reverb (via `AIL_set_sample_reverb`/`AIL_set_stream_reverb`/`AIL_quick_set_reverb`) uses a `ma_delay_node` that maps `room_type`→decay, `level`→wet/dry mix, `reflect_time`→delay frames. It is independent of the Filter API.
+Per-sample reverb (`AIL_set_sample_reverb`/`AIL_set_stream_reverb`/`AIL_quick_set_reverb`)
+uses a `ma_delay_node` (`room_type`→decay, `level`→wet/dry mix,
+`reflect_time`→delay frames), independent of the Filter API.
 
 ### What Would Be Needed for Full Replacement
 

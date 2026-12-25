@@ -156,20 +156,9 @@ ACTION_LICENSES = {
     "softprops/action-gh-release": "MIT",
 }
 
-# System tools the gates invoke by name and refuse at any other version
-# (Makefile OBJDUMP_VERSION/ZIP_VERSION/PYTHON_VERSION/GIT_MIN_VERSION/
-# GH_MIN_VERSION). Not downloaded like uv/shellcheck/zig, so no digest, but
-# the pin is part of the verification surface (objdump parses the shipped PE,
-# zip writes the shipped archive, python runs every gate, git reads the
-# history the release-version gate fails closed on, gh views and publishes
-# the release draft under a write token), so scanners must see which
-# versions gated the release. Licenses: binutils GPL-3.0-or-later, Info-ZIP
-# its own BSD-style terms, Python PSF-2.0, git GPL-2.0-only, gh MIT.
-#
-# git and gh are floors (GIT_MIN_VERSION/GH_MIN_VERSION, >=) and python a
-# minor (PYTHON_VERSION, any 3.12.x); recorded as exact versions, a scanner
-# would match advisories for releases that never ran, so they carry an
-# openmiles:version-constraint property. objdump and zip are exact pins.
+# Pinned system tools gating the release (no digest; Makefile vars).
+# git/gh are floors (>=) and python is a minor pin (3.12.x), recorded via
+# openmiles:version-constraint; objdump and zip are exact pins.
 SYSTEM_TOOLS = (
     # name, version var, license id or name, external reference, constraint
     (
@@ -608,25 +597,11 @@ DEPENDS_ON = {
 }
 
 
-# Third-party code nested in deps/miniaudio.h: dr_wav / dr_flac / dr_mp3 as
-# renamed ma_dr_* sections, each stating its version triple in macros; the
-# sections carry no license banner, so their grant is the file-tail grant
-# (Public Domain / MIT-0) nested_licenses() reads from the bytes, checked
-# against GPL_COMPATIBLE like a top-level header's. The header digest in
-# deps/SHA256SUMS pins their bytes. miniaudio's
-# decoder backends reach them, so they are in the DLL. The stb_vorbis wrapper
-# is compiled out (no STB_VORBIS_INCLUDE_STB_VORBIS_H in build.zig or
-# c_impl.c), so no vorbis component. Versions come from the header's macros
-# (fail if absent), so a header swap cannot leave a superseded release named.
-# The parent digest carries integrity; there is no per-part digest.
-# Nested components record that same parent digest: a scanner matching a
-# dr_* CVE needs a hash to pin, and copying the parent SHA-256 (labeled
-# via openmiles:hash-of) is honest where inventing a per-part digest is not.
-#
-# (name, version macro prefix, upstream url, purpose). The license is read
-# from the header bytes (nested_licenses), not typed here: a tuple entry
-# naming a grant the bytes no longer state would inventory a license the
-# shipped code does not carry.
+# Third-party code nested in deps/miniaudio.h (ma_dr_* sections; stb_vorbis
+# is compiled out). Versions are read from header macros; license from the
+# file-tail grant (nested_licenses, checked against GPL_COMPATIBLE). Records
+# the parent SHA-256 via openmiles:hash-of.
+# (name, version macro prefix, upstream url, purpose)
 NESTED_IN_MINIAUDIO = (
     (
         "dr_wav",

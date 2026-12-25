@@ -447,20 +447,10 @@ pub const MidiDriver = struct {
         self.sample_rate.store(rate, .release);
     }
 
-    /// Every hydra index the vendored tsf dereferences must name an existing
-    /// record, in ascending order, before tsf_load_memory sees the image. tsf
-    /// walks preset->bag->gen and inst->bag->gen chains with indices straight
-    /// from the file (`pphdr[1].presetBagNdx`, `ppbag[1].genNdx`, and
-    /// `&hydra->shdrs[genAmount]` for GenSampleID, never bound-checked),
-    /// treating each record's index as the next record's start. A GenSampleID
-    /// naming sample 9999 of a two-record shdr table does not fail the load: it
-    /// reads a fabricated tsf_hydra_shdr from adjacent heap into the region the
-    /// game synthesizes from; a bag index past its table walks the preset
-    /// tables the same way. The check is the SF2 spec's shape (each index names
-    /// the next level's first record, tables end with a terminal record,
-    /// fields only ascend), so a conforming bank passes and a non-conforming
-    /// one is refused here, with the previous bank in place. A non-`sfbk` RIFF
-    /// image is left to tsf, which rejects it.
+    /// Validate SF2 hydra indices before `tsf_load_memory` (tsf does not
+    /// bounds-check `pphdr`/`ppbag`/`GenSampleID` into `shdrs`). Requires
+    /// in-bounds, ascending indices with terminal records; leaves non-`sfbk`
+    /// RIFF images to tsf.
     fn validateSf2Hydra(image: []const u8) bool {
         if (image.len < 12 or !std.mem.eql(u8, image[0..4], "RIFF") or !std.mem.eql(u8, image[8..12], "sfbk")) return true;
         const riff_end: usize = @min(image.len, 8 +| @as(usize, std.mem.readInt(u32, image[4..8], .little)));
@@ -2147,20 +2137,10 @@ test "beat clock saturates instead of wrapping at the i32 extremes" {
 }
 
 test "a swap whose bank is still rendering returns instead of waiting forever" {
-    // The deadlock-prone state: a render holds a claim, parked in a game
-    // callback waiting on this thread. The swap must publish the replacement,
-    // give up after the budget, and leave the unclosed bank for a later swap.
-    //
-    // The verdicts are counts and states, not wall time: with the claim held
-    // the wait reports not-idle and the bank stays queued, released the wait
-    // reports idle. Only the expired-deadline drive decides below (an
-    // already-past start against a held claim), so no verdict rides on
-    // machine load. The full-budget swap runs once only because
-    // `swapSoundfont` itself must be exercised against a held claim; its
-    // elapsed wall time decides nothing (a loaded machine inflates it, a
-    // fast one cannot shrink the wait below the deadline the loop itself
-    // enforces), and a truly wedged wait is already bounded by the CI job
-    // timeout rather than by this test.
+    // Simulate a render holding a claim during a swap: swap must publish the
+    // replacement, stop after the budget, and queue the unclosed bank.
+    // Asserts counts/states (not wall time); only the expired-deadline check
+    // depends on time. Full-budget swap just exercises the held-claim path.
     const driver = try MidiDriver.init(testing.allocator);
     defer driver.deinit();
     var bank: u8 = 0;

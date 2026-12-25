@@ -9,24 +9,19 @@ OpenMiles uses single-file C headers as dependencies.
 - **Commit:** `9634bedb5b5a2ca38c1ee7108a9358a4e233f14d` (tag `0.11.25`)
 - **Purpose:** Cross-platform audio playback, mixing, and 3D spatialization.
 - **License:** MIT-0 / Public Domain (Dual-licensed)
-- **Local patch:** `ma_pcm_f32_to_s16__sse2`/`__neon` clip each lane to
-  `[-1, 1]` before scaling by 32767, matching the scalar reference.
-  Unpatched, pack saturation maps below -1 to -32768 where the scalar
-  clips to -32767. The digest in `SHA256SUMS` covers the patched bytes;
-  reapply the clip after any upstream swap and keep the bit-exact test
-  (`vendored PCM conversion` in `src/main_test.zig`) covering out-of-range
-  lanes in the 8-wide batch.
-
-Local fixes on top of the vendored bytes (each covered by a bit-exact
-test in `src/main_test.zig`): `ma_pcm_f32_to_s16__sse2` clips to
-[-1, 1] before scaling, matching the scalar reference where a bare
-saturating pack diverged below -1; `ma_pcm_u8_to_s32__reference`
-shifts in unsigned arithmetic, not on a negative value;
-`ma_gainer_process_pcm_frames_internal` interpolates the remaining
-window (`smooth - t`, not `t - smooth`), offsets the flat path by
-whole frames, and steps the stereo/5.1 SSE2 unrolls twice per
-two-frame iteration with the scalar gain carried past the loop.
-`src/bindings/c_impl.c` defines `MA_NO_AVX2`: no AVX2 form ships.
+- **Local patches** (covered by `SHA256SUMS` and bit-exact tests in
+  `src/main_test.zig`; reapply after any upstream swap):
+  - `ma_pcm_f32_to_s16__sse2`/`__neon`: clip each lane to `[-1, 1]` before
+    scaling by 32767 to match the scalar reference (unpatched pack saturation
+    maps `< -1` to -32768 instead of -32767). Keep the `vendored PCM conversion`
+    test covering out-of-range lanes in the 8-wide batch.
+  - `ma_pcm_u8_to_s32__reference`: shift in unsigned arithmetic, not on a
+    negative value.
+  - `ma_gainer_process_pcm_frames_internal`: interpolate remaining window
+    (`smooth - t`, not `t - smooth`), offset the flat path by whole frames, and
+    step stereo/5.1 SSE2 unrolls twice per two-frame iteration with scalar gain
+    carried past the loop.
+  - `src/bindings/c_impl.c` defines `MA_NO_AVX2`: no AVX2 form ships.
 
 ## tsf.h (TinySoundFont)
 - **Package:** TinySoundFont
@@ -45,69 +40,48 @@ two-frame iteration with the scalar gain carried past the loop.
 - **License:** Zlib
 
 ## tsf_tml.h, windows_stub.h
-Both are first-party, not vendored: `tsf_tml.h` is the translation unit
-`build.zig` runs `addTranslateC` on; `windows_stub.h` lets the C tests compile
-on Linux. SHA256SUMS lists them so a stray edit to either is caught with the
-rest of the directory.
+Both are first-party, not vendored: `tsf_tml.h` is the `addTranslateC` unit in
+`build.zig`; `windows_stub.h` lets C tests compile on Linux. Listed in
+`SHA256SUMS` to catch stray edits.
 
 ## Updating
-No package manager resolves these headers; follow the checklist under
-Vendored file checksums. Include the upstream **Package** name (for example
-`TinyMidiLoader` for `tml.h`) for CVE databases and license scanners.
+No package manager resolves these headers; follow the checklist below.
+Include the upstream **Package** name (e.g. `TinyMidiLoader` for `tml.h`) for
+CVE databases and license scanners.
 
 ## SBOM
-`scripts/gen_sbom.py` builds the release's third-party inventory
-(`SBOM.cdx.json`) for vulnerability scanners and compliance audits from the
-entries above, `SHA256SUMS`, and `scripts/requirements.txt` pins and digests.
-`make check-sbom` (part of `make lint`) regenerates it in memory and fails on
-drift, including a header swap that skips step 8 below. The inventory omits
-timestamps and serial numbers for byte-for-byte release archive comparisons
-across timezones.
+`scripts/gen_sbom.py` builds `SBOM.cdx.json` from the entries above,
+`SHA256SUMS`, and `scripts/requirements.txt` pins/digests. `make check-sbom`
+(in `make lint`) regenerates it in memory and fails on drift (including
+skipping step 8). Timestamps and serial numbers are omitted for byte-for-byte
+release archive reproducibility across timezones.
 
 ## Vendored file checksums
-In `make lint`, `scripts/check_vendored.py` verifies `SHA256SUMS` and
-requires a 40-character upstream commit and an `https` **Source** on an
-approved host (`SOURCE_HOSTS`). Digests identify shipped bytes, commits
-identify revisions, and the host check rejects lookalikes even with matching
-bytes and plausible commits. The sources use `github.com`. Moving upstream
-to a new host requires a deliberate edit to `SOURCE_HOSTS`.
+In `make lint`, `scripts/check_vendored.py` verifies `SHA256SUMS`, a 40-hex
+upstream commit, and an `https` **Source** on an approved host
+(`SOURCE_HOSTS`, currently `github.com`). Changing upstream host requires
+editing `SOURCE_HOSTS`.
 
-The check rejects unlisted files and subdirectories in `deps/`. `--update`
-also refuses subdirectories. `build.zig` adds `deps/` to the translate-C
-include path, so a nested header could otherwise enter the DLL without a
-digest, upstream commit or SBOM entry.
+Unlisted files and subdirectories in `deps/` are rejected (`--update` also
+refuses subdirectories), because `build.zig` adds `deps/` to the translate-C
+include path.
 
-The script compares the header's own version with **Version** above.
-`gen_sbom.py` copies that field to `SBOM.cdx.json`, where vulnerability
-scanners match advisories against it. A stale field would hide advisories
-for the version actually shipped.
-
-The two TinySoundFont headers carry no version macro: their `v0.9` and `v0.7`
-entries are the version banner on line 1 of each file, and the commits above are
-the last upstream commits to touch them, each verified byte-for-byte against
-the copy in this directory.
+**Version** is checked against the header itself and copied into
+`SBOM.cdx.json` for advisory matching. `tsf.h` (`v0.9`) and `tml.h` (`v0.7`)
+have no version macro; their versions come from line 1, and their commits are
+the last upstream commits touching them, verified byte-for-byte.
 
 Update checklist:
-1. Fetch by commit ID, never by branch or tag, and record it beside the
-   version. A moving branch such as `master` cannot identify reviewed bytes.
-2. Download only from the upstream URLs above. The script rejects **Source**
-   hosts outside `SOURCE_HOSTS`.
-3. Confirm **Version** from the same fields `scripts/check_vendored.py` reads
-   in the header: miniaudio's `MA_VERSION_MAJOR/MINOR/REVISION` or the first
-   line banner for tsf.h and tml.h, which lack version macros.
-4. Diff against the current vendored copy to spot unexpected changes.
-5. Check the **License** field against the project license before anything
-   else, because every other step passes on a header the project may not ship.
-   The vendored headers are compiled into the DLL, so their grant travels
-   inside a distribution made under GPL-2.0-or-later. `scripts/gen_sbom.py`
-   holds the ids that license can carry in `GPL_COMPATIBLE` and rejects
-   anything else, so a header under a non-commercial or source-available term
-   fails the gate with the license named. Adding an id to that set is a
-   deliberate act, not a way to make a failing gate green.
-6. Run `scripts/check_vendored.py --update` in the header-swap commit and
-   review the digest diff.
-7. Update version, upstream and license in the `README.md` dependency
-   table. `scripts/check_vendored.py` rejects fields that disagree with the
-   entries above and names each mismatch.
-8. Run `scripts/gen_sbom.py` in that same commit and review the diff so the
-   consumer inventory tracks the new bytes.
+1. Fetch by commit ID, never by branch/tag, and record it beside **Version**.
+2. Download only from the upstream URLs above (`SOURCE_HOSTS`).
+3. Confirm **Version** from `MA_VERSION_MAJOR/MINOR/REVISION` (`miniaudio.h`)
+   or the line-1 banner (`tsf.h`, `tml.h`).
+4. Diff against the current copy to spot unexpected changes.
+5. Check **License** first: vendored headers ship under GPL-2.0-or-later, and
+   `scripts/gen_sbom.py` rejects ids outside `GPL_COMPATIBLE`. Adding an id is
+   a deliberate decision, not a way to silence the gate.
+6. Run `scripts/check_vendored.py --update` in the swap commit and review the
+   digest diff.
+7. Update version, upstream, and license in the `README.md` dependency table
+   (`scripts/check_vendored.py` rejects mismatches).
+8. Run `scripts/gen_sbom.py` in the same commit and review the diff.

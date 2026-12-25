@@ -1,29 +1,14 @@
-//! Miles 9.x event-system C-ABI (`Miles*` exports). The 9.x SDK header
-//! `#define`s the classic `AIL_*` event names onto these symbols, so 9.x games
-//! link against `_MilesStartupEventSystem@16`, `_MilesSetVarI@12`, etc. The
-//! real mss32.dll (9.3f/9.3k) exports the `Miles*` set.
+//! Miles 9.x event-system C-ABI (`Miles*` exports; state in
+//! `engine/miles_events.zig`).
 //!
-//! This file is the ABI: the two `extern` records a caller sees and the
-//! `callconv(.winapi)` functions that fill them. Their state lives in
-//! `engine/miles_events.zig`, reachable here only through an export.
-//!
-//! Implemented: the event-system lifecycle (linked list of systems rooted at
-//! `g_root`), the per-system variable store, the soundbank container (banks
-//! register on load; events/sounds resolve by name across them), event
-//! enqueue/decode creating tracked sound instances per start_sound step, the
-//! sound-instance lifecycle (PENDING→PLAYING→COMPLETE by bank sound
-//! duration), cache/purge bookkeeping (LoadedSoundCount) and the persisted-
-//! preset list (PersistCount). MilesGetEventLength resolves a sound's duration
-//! via the container.
-//!
-//! Not yet wired (safe defaults): audio playback through the miniaudio mixer
-//! (instances progress by duration, not a playing sample), ramp/blend/LFO/
-//! persist *application* to live sounds, and async file I/O (MilesAsync*).
-//!
-//! Deliberate SDK divergence: `MilesGetVarInternal` dereferences an arbitrary
-//! `i_Context` as a `U32*` to sniff the 'ESYS' tag. We verify the pointer
-//! against our live system list first, so a stray handle yields "not found",
-//! not a wild read.
+//! Implemented: event-system lifecycle (`g_root` list), per-system variables,
+//! soundbank container, event enqueue/decode -> duration-tracked instances
+//! (PENDING->PLAYING->COMPLETE), cache/purge and persisted-preset bookkeeping,
+//! and `MilesGetEventLength`.
+//! Not wired: miniaudio audio playback, live ramp/blend/LFO/persist
+//! application, and `MilesAsync*` I/O.
+//! Deliberate divergence: `MilesGetVarInternal` validates `i_Context` against
+//! the live system list before dereferencing the `'ESYS'` tag.
 
 const std = @import("std");
 const openmiles = @import("openmiles");

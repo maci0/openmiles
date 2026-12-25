@@ -77,17 +77,13 @@ Major API groups by historical MSS version and **OpenMiles** support.
 | Event execution VM (enqueue → instance bookkeeping) | v8 | 🔴 | 🟢 | 🟢 | 🟡 Partial | Events parse into tracked sound instances (lifecycle, durations, label filtering/caps, event-length, cache/persist counts); **audio output** of those instances is not yet routed through the mixer |
 
 ## Technical Summary
-OpenMiles reproduces the export ABI of every swept MSS release from **v3
-through v9** (zero missing decorated exports per swept version, including
-per-version arity quirks; `6`, `6.0`, and `6.6` are unswept).
-Behaviourally, the digital/MIDI/3D/RIB/filter/timer/quick subsystems, the v8/v9
-event-text and soundbank layers, and the event execution VM's *bookkeeping*
-(enqueue → tracked sound instances with durations, label filtering, per-label
-caps, event-length, cache/persist accounting) are functional. The main remaining
-gap is routing event-driven sound instances through the miniaudio mixer (actual
-audio output) and applying ramp/blend/LFO to live volume/pitch. Legacy `DIG_` and
-`MDI_` prefix aliases are not exported; they could be added as PE export aliases if older titles need them.
+Swept **v3–v9** builds match their reference export tables (0 missing
+decorated exports, including per-version arity quirks; `6`, `6.0`, `6.6` are
+unswept). Digital/MIDI/3D/RIB/filter/timer/quick, event-text/soundbank, and
+event-VM *bookkeeping* (instances, durations, label filtering/caps, event
+length, cache/persist counts) are functional. Remaining gap: event-driven
+audio routing through miniaudio and live ramp/blend/LFO modulation. Legacy
+`DIG_`/`MDI_` aliases are not exported.
 
-**Legacy Compatibility Features:**
-- `AIL_waveOutOpen`, `AIL_midiOutOpen` for games that use older waveOut-style initialization.
-- `AIL_open_XMIDI_driver` / `AIL_close_XMIDI_driver` as aliases for the MIDI driver functions.
+**Legacy compatibility:** `AIL_waveOutOpen`, `AIL_midiOutOpen`, and
+`AIL_open_XMIDI_driver`/`AIL_close_XMIDI_driver` aliases.

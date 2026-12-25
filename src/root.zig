@@ -1,33 +1,14 @@
-//! The `openmiles` module root: everything but the exported C ABI hangs off
-//! this file.
-//!
-//! Layering, outermost first:
-//!
-//!   main.zig      the DLL root, owns DllMain and the PE export table only
-//!   api/*.zig     the AIL_*/Miles*/RIB_* C ABI, one module per SDK area
+//! `openmiles` module root. Layering (outermost first; dependencies point inward):
+//!   main.zig      DLL root (DllMain + PE export table only)
+//!   api/*.zig     AIL_*/Miles*/RIB_* C ABI (uses engine only via re-exports here)
 //!   engine/*.zig  drivers, mixers, codecs, loaders
-//!   rib/          the RIB plugin/provider registry
-//!   utils/*.zig   leaves: logging, wide strings, fs, dynlib, pure helpers
+//!   rib/          RIB plugin/provider registry
+//!   utils/*.zig   leaves (import std/siblings only; engine imports directly)
 //!
-//! Dependencies point inward. `api/` reaches the engine only through the
-//! symbols re-exported here, never by importing an `engine/` file. `utils/` is
-//! a leaf importing only std and its siblings, so an engine file needing
-//! just a shared limit, static table, clock or result description
-//! (limits.zig, speaker.zig, clock.zig, ma_result.zig) imports it from
-//! utils/ by relative path instead of pulling in this hub (and its mutable
-//! global allocator). A file importing this hub only for a utils leaf is
-//! misplaced: take the leaf by path and keep the edge one-way.
-//!
-//! This file is the public surface and holds the process-wide state every
-//! layer shares: the allocator, the two error buffers, the custom file-I/O
-//! callbacks, and the provider, timer, driver, and sequence registries.
-//! Engine modules reach them via `@import("../root.zig")`, so root and engine
-//! reference each other at file level. Keeping the registries here rather
-//! than in `engine/` lets a driver module publish to the timer and sequence
-//! registries without importing those modules back.
-//!
-//! Sections, each under a `// ---` banner: re-exports, constants, shared
-//! state.
+//! Holds process-wide state (allocator, error buffers, file-I/O callbacks,
+//! provider/timer/driver/sequence registries) so drivers can publish without
+//! circular module imports. Sections under `// ---`: re-exports, constants,
+//! shared state.
 const std = @import("std");
 const builtin = @import("builtin");
 const logger = @import("utils/logger.zig");
@@ -1300,20 +1281,11 @@ pub fn releaseFileProvider(p: *Provider) bool {
 /// unpublishes them in place, not here.
 pub fn unpublishProvider(p: *Provider) void {
     _ = startup_provider.cmpxchgStrong(p, null, .acq_rel, .acquire);
-    // A driver-scan module lives only in that driver's list (guarded by
-    // provider_mutex, see adoptPlugin), so remove it there too: left listed,
-    // the driver's deinit frees it again and a rescan gets the freed copy.
-    // That list is ownership, not enumeration order, so removeFirst's
-    // swapRemove is safe. Every live driver is walked, not just the
-    // published one: DigitalDriver.init publishes each new driver as last, so
-    // an earlier directly-inited driver stays tracked, unpublished, with its
-    // provider list, and would free the pointer again in its own deinit.
-    // Snapshot under driver_table_mutex (the table closeAllDrivers drains),
-    // released before unlinking under provider_mutex (guarding both lists),
-    // so a concurrently closing driver cannot mutate its list underneath. The
-    // table lock guards only driver pointers (deinit unregisters under it);
-    // a driver unregistered after the snapshot is closing, and its own deinit
-    // frees its providers, never this free.
+    // Remove from every live driver's list (ownership, not order, so
+    // swapRemove is safe) to avoid double-free or stale rescan. Snapshot
+    // driver pointers under `driver_table_mutex` first, then unlink under
+    // `provider_mutex`. A driver unregistered after snapshot frees its own
+    // providers in deinit.
     driver_table_mutex.lockUncancelable(io);
     const drivers = global_allocator.dupe(*DigitalDriver, known_drivers.items) catch |err| blk: {
         log("snapshotProviderList: cannot snapshot the driver list ({any}); only the published driver is unlinked\n", .{err});

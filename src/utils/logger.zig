@@ -497,22 +497,10 @@ fn echoConfigOnce() void {
     std.debug.print("{s}", .{line});
 }
 
-/// Neutralize control and invisible characters in an untrusted substring (a
-/// path, a VFS name, an error string) before it is written to the log.
-///
-/// A filename carrying CR, ESC, or a bare LF can end the record early and
-/// forge the next, so a reader (or downstream log shipper) sees a line the
-/// library never wrote. Only the record's terminating LF (added by the
-/// formatting call site) is framing; an LF inside the message is neutralized
-/// like CR, since it is indistinguishable from one a name smuggled in. C1
-/// controls are terminal controls like ESC, two UTF-8 bytes each, so a
-/// bytewise pass missed them: CSI (U+009B) moves the cursor as ESC does.
-/// Invisible formatting characters (bidi overrides, zero-width joiners, the
-/// BOM) are not controls, but a name carrying U+202E renders reversed in
-/// whatever reads the log.
-///
-/// Returns the scrubbed length: a neutralized multi-byte character becomes
-/// the single byte '.', shortening the text.
+/// Scrub control (CR/LF/ESC/C1 like U+009B) and invisible formatting chars
+/// (bidi overrides, ZWJ, BOM) in untrusted substrings before logging, leaving
+/// only the call-site record LF as framing. Multi-byte chars become '.'.
+/// Returns the scrubbed length.
 fn sanitizeText(text: []u8) usize {
     var read: usize = 0;
     var write: usize = 0;

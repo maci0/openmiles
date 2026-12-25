@@ -1,39 +1,16 @@
 #!/usr/bin/env bash
-# Per-version export-parity sweep: build each -Dmss-version and diff its export
-# table against the canonical reference mss32.dll for that release.
-#
-# Regression guard for the version cutoffs: every shipped MSS version is
-# reproduced symbol-for-symbol (correct stdcall @N decoration), so a game
-# linking any of these import libraries resolves every symbol and the export
-# table is not bloated beyond the reference.
-#
-# Pass per version: MISSING = 0 and DECORATION = 0. EXTRA is reported and
-# should stay 0, except the linker-emitted DllMainCRTStartup entry symbol and
-# the v9 functions newer than the 9.1d snapshot.
-#
-# References: one mainline binary per selectable major version plus the 6.1
-# and 6.5 sub-lines. scripts/check_versions.py fails unless every accepted
-# -Dmss-version value is in VERSIONS or in UNSWEPT with a reason.
+# Per-version export-parity sweep: build each -Dmss-version (into
+# zig-out/parity) and diff its export table against the reference mss32.dll.
+# Pass: MISSING = 0 and DECORATION = 0 (--strict also fails on EXTRA).
+# scripts/check_versions.py requires every accepted -Dmss-version in VERSIONS
+# or UNSWEPT with a reason.
 #
 # Usage: scripts/check_all_versions.sh [--strict]
-#   --strict folds EXTRA into the per-version pass/fail too.
-#
-# The per-version builds install under zig-out/parity, never zig-out itself.
-#
-# Exit status: 0 every version matched, 1 a build/diff failed or a version had
-# no reference DLL to check against, 2 bad invocation.
-#
-# stdout is the report: one row per version, the unswept values, then the
-# RESULT line. Diagnostics (missing reference, failed build, checker stderr)
-# go to stderr so stdout stays a well-formed table.
-# Bash (any version) for the sweep itself: the indexed arrays and herestring
-# are bashisms, and under dash/sh the first one died without naming the shell.
-# The guard uses syntax every sh parses, and sits after the POSIX-only
-# --help/--version answers below so those work under sh too
-# (`sh scripts/check_all_versions.sh --help`). No bash-4 syntax (associative
-# arrays, mapfile): macOS, a documented host, ships bash 3.2, so the
-# version->reference tables are KEY|VALUE entries looked up by scan instead
-# of `declare -A`.
+# Exit: 0 match, 1 build/diff failure or missing reference, 2 bad invocation.
+# stdout: table + RESULT. stderr: diagnostics.
+# Requires bash (indexed arrays/herestring); guard sits after POSIX
+# --help/--version. No bash-4 syntax (macOS ships bash 3.2): tables use
+# KEY|VALUE scans instead of `declare -A`.
 set -eu
 cd "$(dirname "$0")/.." || exit 1
 

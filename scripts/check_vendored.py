@@ -69,24 +69,10 @@ SECTION_RE = re.compile(r"^##\s+(.+)$", re.MULTILINE)
 NAME_RE = re.compile(r"[A-Za-z0-9_.-]+\.h")
 FIRST_PARTY_RE = re.compile(r"first-party")
 
-# The version a vendored file states in its own bytes, read two ways:
-# miniaudio has the triple in macros; the two TinySoundFont headers have no
-# version macro, only the line-1 banner. The bytes matter because
-# deps/README.md's version is what gen_sbom.py writes into SBOM.cdx.json for
-# scanners to match advisories against; a header swapped without updating the
-# README makes every advisory for the shipped release a miss.
-#
-# Where a vendored header may come from. A Source line naming any other URL
-# fails at lint time, the machine-readable half of deps/README.md's update
-# checklist (download from the listed URL). Otherwise a lookalike host with a
-# matching name and a commit-shaped string would pass every other check: the
-# digest records which bytes shipped, nothing records the host. Both
-# upstreams are on github.com; moving off it is a deliberate edit here.
-#
-# Host alone is not enough: an unrelated repository on GitHub is still a
-# swapped provenance, so the set names repositories too, and e.g.
-# github.com/attacker/miniaudio fails. Adding an upstream is a deliberate
-# edit, argued like adding a host.
+# Approved upstream provenance (scheme, host, and exact repo). Enforces
+# deps/README.md's update checklist so lookalike hosts or unrelated GitHub
+# repos cannot pass with a valid digest and commit-shaped string. Changing
+# an upstream is a deliberate edit here.
 SOURCE_SCHEME = "https"
 SOURCE_HOSTS = {"github.com"}
 SOURCE_REPOS = {
