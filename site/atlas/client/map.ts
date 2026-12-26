@@ -33,10 +33,11 @@ export function startMap(map: HTMLElement, status: HTMLElement, hint: HTMLElemen
   function draw(): void {
     const near = selected && room.matches ? nearOf(selected) : [];
     for (const l of links) {
-      l.classList.toggle("is-on", l === selected && room.matches);
+      if (l === selected && room.matches) l.setAttribute("aria-current", "true");
+      else l.removeAttribute("aria-current");
       l.classList.toggle("is-near", near.includes(l));
     }
-    for (const box of map.querySelectorAll("section")) box.classList.toggle("win2k-inactive", box.querySelector(".is-on") === null);
+    for (const box of map.querySelectorAll("section")) box.classList.toggle("win2k-inactive", box.querySelector("[aria-current]") === null);
     hint.hidden = !room.matches;
     status.textContent = resting;
     svg.replaceChildren();

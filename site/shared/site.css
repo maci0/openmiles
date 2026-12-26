@@ -36,4 +36,3 @@ ul, ol { padding: 0; list-style: none; }
 code { font-family: var(--win2k-font-mono); }
 .skip { position: fixed; top: 4px; left: 4px; z-index: 1000; }
 .skip:not(:focus) { transform: translateY(-200%); }
-.win2k-titlebar { min-height: 22px; }

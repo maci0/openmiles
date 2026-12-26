@@ -69,7 +69,7 @@ function control(v: Variable, value: number): Markup {
 export function logPanel(sim: Sim): Markup {
   const m = sim.machine;
   const row = (n: number, move: Markup | string, path: string[], rest: string) =>
-    html`<li><button type="button" data-rewind="${n}" data-key="rewind ${n}"${n === sim.log.length && raw(' aria-current="step"')}><span class="unseen">Back to move </span><span class="n">${n}</span> <span>${move}</span> <span>${path.join(", then ")}</span> <span>${rest}</span></button></li>`;
+    html`<li><button type="button" class="win2k-listbox-item" data-rewind="${n}" data-key="rewind ${n}"${n === sim.log.length && raw(' aria-current="step"')}><span class="unseen">Back to move </span><span class="n">${n}</span> <span>${move}</span> <span>${path.join(", then ")}</span> <span>${rest}</span></button></li>`;
   const { steps, state } = sim.opening;
   return html`<ol>${row(0, "Start", [...steps.map((s) => s.from), state].map((id) => labelOf(m, id)), "")}${sim.log.map((e, k) => row(k + 1, moveText(m, e), pathOf(m, e), [...changesOf(e), ...(e.error ? [e.error] : [])].join(", ")))}</ol>`;
 }

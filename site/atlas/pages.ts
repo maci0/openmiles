@@ -133,7 +133,7 @@ function machinePage(c: Context, d: Drawn, i: number): Page {
 ${toolbar()}
 <div class="win2k-sunken sheet" data-view>${diagram(m, d.wide, marks, "for-wide")}${diagram(m, d.tall, marks, "for-tall")}</div>
 <div class="panel"><noscript><p>Running the machine needs JavaScript. The tables below hold everything it knows.</p></noscript><fieldset class="win2k-groupbox"><legend>Current state</legend><div data-now>${nowPanel(sim)}</div></fieldset><fieldset class="win2k-groupbox"><legend>Events</legend><div data-keys>${keysPanel(sim)}</div></fieldset><div data-values>${valuesPanel(sim)}</div></div>
-<div class="win2k-sunken log" data-log role="group" aria-label="Log">${logPanel(sim)}</div>
+<div class="win2k-listbox log" data-log role="group" aria-label="Log">${logPanel(sim)}</div>
 </section>
 </div>
 <div class="page">
@@ -235,7 +235,7 @@ function mapPage(c: Context): Page {
 <div class="page">
 <h1>Map</h1>
 <p class="prose">Every machine by subsystem. ${plural(links.size, "pair")} of machines are related. <span data-hint hidden>The lines show the relations of the selected machine; point at another one, or move to it with Tab.</span></p>
-<div class="map" data-map>${groups(c.drawn).map((g) => html`<section class="win2k-window win2k-inactive" id="${g.sub.id}"><div class="win2k-titlebar">${image("../../", g.sub.icon)}<h2 class="win2k-titlebar-text">${g.sub.name}</h2></div><ul class="win2k-sunken">${g.machines.map((m) => html`<li><a href="../${m.id}/" data-id="${m.id}" data-near="${near(m).join(" ")}">${m.title}</a></li>`)}</ul></section>`)}</div>
+<div class="map" data-map>${groups(c.drawn).map((g) => html`<section class="win2k-window win2k-inactive" id="${g.sub.id}"><div class="win2k-titlebar">${image("../../", g.sub.icon)}<h2 class="win2k-titlebar-text">${g.sub.name}</h2></div><ul class="win2k-listbox">${g.machines.map((m) => html`<li><a class="win2k-listbox-item" href="../${m.id}/" data-id="${m.id}" data-near="${near(m).join(" ")}">${m.title}</a></li>`)}</ul></section>`)}</div>
 </div>`;
   return shell(c, {
     path: "atlas/map/",

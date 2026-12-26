@@ -23,7 +23,7 @@ h3 { font-size: var(--reading); }
 
 /* Shortcuts on the desktop, where it has room beside the windows */
 .desk { position: fixed; top: 24px; left: 12px; display: none; gap: 12px; }
-.desk .win2k-icon { --_label: var(--sys-desktop); --_ink: var(--win2k-desktop-text, #fff); width: 84px; }
+.desk .win2k-icon { width: 84px; }
 
 /* About */
 .splash {
@@ -61,16 +61,15 @@ h4 { margin: 0; font-size: var(--reading); }
 h4::before { content: counter(step) ". "; }
 
 /* Versions */
-.list .win2k-table { font-size: var(--win2k-font-size); }
 .list td, .list tbody th { padding-block: 3px 2px; }
 .list .num { text-align: right; font-variant-numeric: tabular-nums; }
 .list tbody tr { position: relative; }
 .list tbody label::before { content: ""; position: absolute; inset: 0; }
-.js .list tbody tr:has(:checked) { background: var(--sys-sel); color: var(--sys-sel-text); }
+.js .list tbody tr:has(:checked) { background: var(--sys-sel); color: var(--sys-sel-text); forced-color-adjust: none; }
 .list .win2k-label { position: static; min-width: 60px; }
 .list .win2k-label:has(> :focus-visible)::after { inset: 0; outline-color: var(--sys-window-text); }
 .list tr:has(:checked) .win2k-label::after { outline-color: var(--sys-sel-focus); }
-.versions .win2k-groupbox { margin-top: 16px; font-size: var(--win2k-font-size); }
+.versions .win2k-groupbox { margin-top: 16px; }
 .command { display: flex; align-items: flex-start; gap: 6px; padding-top: 4px; }
 .command code { flex: 1; min-width: 0; font-size: 13px; line-height: 18px; }
 .command code span { display: inline-block; }
@@ -98,7 +97,6 @@ html:not(.js) :is(.copy, .test .transport, .log, .list input) { display: none; }
 /* Taskbar */
 .win2k-taskbar { position: fixed; inset: auto 0 0; }
 .win2k-task { flex-basis: 136px; }
-.win2k-taskbar a { color: var(--sys-text); }
 .win2k-tray { font-family: var(--win2k-font-mono); }
 .win2k-tray .win2k-tool { min-height: 0; }
 

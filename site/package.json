@@ -18,6 +18,6 @@
     "@fontsource/cousine": "5.3.1",
     "@types/bun": "1.5.0",
     "typescript": "7.1.2",
-    "win2kcss": "github:maci0/win2kcss#480adbd2fd7a87cceed19f2a416442493f99d590"
+    "win2kcss": "github:maci0/win2kcss#c66243c329e117f546d5ae715a71ae64f1423d01"
   }
 }

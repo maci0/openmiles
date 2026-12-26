@@ -9,6 +9,7 @@ import { type Context, type Drawn, RESERVED, atlasPages } from "./pages.ts";
 import type { Machine } from "./schema.ts";
 import { searchItems } from "./search.ts";
 import { subsystemOrder } from "./subsystems.ts";
+import { win2kCss } from "../shared/win2k.ts";
 
 export type AtlasOptions = { out: string; commit: string; data?: string; root?: string; draft?: boolean };
 
@@ -50,7 +51,8 @@ export async function buildAtlas(options: AtlasOptions): Promise<string[]> {
     "atlas/assets/theme.js": await script("theme.ts"),
     "atlas/assets/search.json": JSON.stringify(searchItems(drawn.map((d) => d.machine))),
   };
-  const stamp = createHash("sha256").update(Object.values(files).join("\0")).digest("hex").slice(0, 10);
+  const shared = [win2kCss(), readFileSync(join(HERE, "../shared/site.css"), "utf8")];
+  const stamp = createHash("sha256").update([...shared, ...Object.values(files)].join("\0")).digest("hex").slice(0, 10);
   const context: Context = { drawn, sources, commit: options.commit, stamp };
   const pages = atlasPages(context);
   for (const p of pages) write(join(options.out, p.path), p.html);

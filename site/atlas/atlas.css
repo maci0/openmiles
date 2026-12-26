@@ -30,15 +30,12 @@ small { font-size: 12px; }
 
 .head { grid-area: head; }
 .win2k-toolbar { gap: 0 2px; }
-.win2k-toolbar > :is(nav, [role="group"]) { display: flex; flex-wrap: wrap; }
-.win2k-tool { gap: 4px; padding-inline: 5px; color: var(--sys-text); }
-.win2k-tool:is(:active, [aria-pressed="true"], [aria-current]) { padding-inline: 6px 4px; }
 .win2k-tool img + img, .win2k-tool[data-do="play"][aria-pressed="true"] img:first-child { display: none; }
 .win2k-tool[data-do="play"][aria-pressed="true"] img + img { display: inline; }
 .find { position: relative; display: flex; flex: 0 1 320px; align-items: center; gap: 6px; margin-left: auto; }
 .find input { flex: 1; width: 100%; min-width: 0; }
 .found { position: absolute; top: 100%; right: 0; z-index: 30; width: max(100%, 440px); max-width: calc(100vw - 8px); max-height: 70dvh; }
-.found a { flex-wrap: wrap; justify-content: space-between; gap: 0 16px; color: inherit; text-decoration: none; white-space: normal; overflow-wrap: anywhere; }
+.found a { flex-wrap: wrap; justify-content: space-between; gap: 0 16px; white-space: normal; overflow-wrap: anywhere; }
 .found a:not([aria-selected="true"]) .where { color: var(--quiet); }
 .found a:hover { text-decoration: underline; }
 .found p { padding: 4px 6px; }
@@ -63,7 +60,7 @@ section > h2 + * { margin-top: 8px; }
 .prose li::before { content: ""; float: left; width: 5px; height: 5px; margin: 9px 0 0 -14px; background: currentColor; }
 footer.page { padding-top: 4px; color: var(--quiet); }
 footer.page p { max-width: 90ch; margin-top: 8px; }
-.win2k-statusbar { grid-area: foot; min-width: 0; }
+.win2k-statusbar { grid-area: foot; }
 .win2k-statusbar-pane:not(:first-child) { flex: none; }
 .win2k-statusbar-pane:first-child { min-width: 0; }
 
@@ -99,7 +96,7 @@ footer.page p { max-width: 90ch; margin-top: 8px; }
 .terms dt { font-weight: 700; }
 .shortcuts { max-width: 110ch; margin-bottom: 6px; line-height: 1.7; }
 .turn { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
-.turn .win2k-button { max-width: 100%; color: var(--sys-text); }
+.turn .win2k-button { max-width: 100%; }
 
 /* -- The running machine --------------------------------------------------------------------- */
 
@@ -119,9 +116,7 @@ footer.page p { max-width: 90ch; margin-top: 8px; }
 [data-values] { display: flex; flex-direction: column; gap: 9px; }
 
 .keys { display: grid; gap: 4px; }
-.keys .win2k-button { justify-content: flex-start; gap: 7px; width: 100%; min-height: max(26px, var(--win2k-target)); padding: 2px 6px; text-align: left; }
-.keys .win2k-button:is(:focus, :active) { padding: 3px 7px; }
-.keys .win2k-button:active { translate: 1px 1px; }
+.keys .win2k-button { justify-content: flex-start; gap: 7px; width: 100%; min-height: max(26px, var(--win2k-target)); text-align: left; }
 .keys kbd { flex: none; }
 .stuck, .idle { margin-top: 8px; }
 .stuck li + li { margin-top: 6px; }
@@ -136,11 +131,9 @@ footer.page p { max-width: 90ch; margin-top: 8px; }
 .readouts s { color: var(--quiet); }
 .readouts .changed dd { font-weight: 700; }
 
-.log { grid-area: log; overflow: auto; }
-.log button { display: grid; align-items: center; grid-template-columns: 3ch minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1.2fr); gap: 10px; width: 100%; min-height: var(--win2k-target); margin: 0; padding: 1px 6px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: inherit; }
+.log { grid-area: log; }
+.log button { display: grid; grid-template-columns: 3ch minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1.2fr); gap: 10px; padding-inline: 6px; white-space: normal; }
 .log button:hover { text-decoration: underline; }
-.log [aria-current] { background: var(--sys-sel); color: var(--sys-sel-text); }
-.log button:focus-visible { outline: 1px dotted currentColor; outline-offset: -2px; }
 .log .n { text-align: right; }
 
 .stage:fullscreen { padding: 8px; }
@@ -195,11 +188,9 @@ footer.page p { max-width: 90ch; margin-top: 8px; }
 
 .map { position: relative; margin-top: 18px; columns: 230px auto; column-gap: 60px; }
 .map > section { z-index: 1; margin-bottom: 20px; break-inside: avoid; }
-.map .win2k-titlebar-text { font-size: var(--win2k-font-size); }
-.map li a { display: block; min-height: var(--win2k-target); padding: 1px 6px; align-content: center; color: inherit; text-decoration: none; }
-.map li a:hover { text-decoration: underline; }
+.map .win2k-listbox-item { padding-inline: 6px; white-space: normal; }
+.map .win2k-listbox-item:hover { text-decoration: underline; }
 .map .is-near { background: color-mix(in srgb, var(--sys-sel) 20%, var(--sys-window)); }
-.map li a.is-on { background: var(--sys-sel); color: var(--sys-sel-text); }
 .ties { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .ties path { fill: none; stroke: var(--sys-hot); stroke-width: 1.5; }
 
@@ -218,11 +209,10 @@ footer.page p { max-width: 90ch; margin-top: 8px; }
 .lost main { display: grid; }
 .desk { display: grid; place-items: center; padding: 24px 12px; background: var(--sys-desktop); }
 .dialog { width: 100%; max-width: 440px; }
-.dialog .win2k-msgbox-text { white-space: normal; }
 .dialog .win2k-listbox { margin-top: 4px; }
 .dialog .win2k-listbox a { white-space: normal; }
-.dialog .win2k-buttons { justify-content: center; margin-top: 12px; }
-.dialog .win2k-button { color: var(--sys-text); }
+.dialog .win2k-listbox a:hover { text-decoration: underline; }
+.dialog .win2k-buttons { margin-top: 12px; }
 
 /* -- Sizes ------------------------------------------------------------------------------------ */
 
@@ -269,7 +259,7 @@ footer.page p { max-width: 90ch; margin-top: 8px; }
   .log button { grid-template-columns: 3ch minmax(0, 1fr) minmax(0, 1fr); }
   .log button > :last-child { grid-column: 2 / -1; }
   .log button > :last-child:empty { display: none; }
-  .win2k-statusbar { position: sticky; bottom: 0; z-index: 15; background: var(--sys-face); }
+  .win2k-statusbar { position: sticky; bottom: 0; z-index: 15; }
 
   .list, .list tbody, .list tr, .list td, .list tbody th { display: block; }
   .list thead { display: none; }
@@ -298,8 +288,7 @@ footer.page p { max-width: 90ch; margin-top: 8px; }
 
 @media (forced-colors: active) {
   .sheet { forced-color-adjust: none; }
-  .log [aria-current] { forced-color-adjust: none; }
-  .log [aria-current], .map .is-on, .map .is-near { outline: 2px solid Highlight; outline-offset: -2px; }
+  .map .is-near { outline: 2px solid Highlight; outline-offset: -2px; }
 }
 
 @media print {

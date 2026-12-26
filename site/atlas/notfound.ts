@@ -6,7 +6,7 @@ import { type Context, shell } from "./pages.ts";
 export function notFound(c: Context): string {
   const body = html`
 <div class="desk">
-<div class="win2k-window dialog">
+<div class="win2k-window win2k-msgbox dialog">
 <div class="win2k-titlebar"><h1 class="win2k-titlebar-text">Page not found</h1></div>
 <div class="win2k-content">
 <div class="win2k-msgbox-text"><img src="shared/icons/warning.svg" alt="" width="32" height="32"><p>There is no page at this address<span data-missing></span>. It may have moved, or the link may be mistyped.</p></div>
