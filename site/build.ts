@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { type AtlasOptions, buildAtlas, write } from "./atlas/build.ts";
 import { SITE } from "./atlas/pages.ts";
+import { copyWin2k } from "./shared/win2k.ts";
 
 const HERE = import.meta.dir;
 const FONTS = [
@@ -28,7 +29,8 @@ function commitHash(): string {
 function copyShared(out: string): void {
   const shared = join(out, "shared");
   mkdirSync(join(shared, "fonts"), { recursive: true });
-  copyFileSync(join(HERE, "shared/tokens.css"), join(shared, "tokens.css"));
+  copyFileSync(join(HERE, "shared/site.css"), join(shared, "site.css"));
+  copyWin2k(shared);
   for (const { from, file, to } of FONTS) {
     const font = join(HERE, "node_modules", from);
     copyFileSync(join(font, "files", file), join(shared, "fonts", `${to}.woff2`));

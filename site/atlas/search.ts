@@ -17,7 +17,7 @@ export function searchItems(machines: Machine[]): Item[] {
       out.push({ k: "f", t: f, w: m.title, u: `findings/#${m.id}-${i + 1}` });
     });
   }
-  for (const c of callEntries(machines)) out.push({ k: "c", t: c.name, w: c.uses.map((u) => u.machine.title).join(", "), u: `calls/#${c.name}` });
+  for (const c of callEntries(machines)) out.push({ k: "c", t: c.name, w: [...new Set(c.uses.map((u) => u.machine.title))].join(", "), u: `calls/#${c.name}` });
   return out;
 }
 

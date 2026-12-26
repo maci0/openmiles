@@ -8,6 +8,8 @@
     "noEmit": true,
     "skipLibCheck": true,
     "allowImportingTsExtensions": true,
+    "allowJs": true,
+    "maxNodeModuleJsDepth": 2,
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "types": ["bun"]
   },

@@ -5,56 +5,65 @@ Covers the README header, the landing page (`/`) and the state machine atlas
 
 ## Idea
 
-`mss32.dll` is a 32-bit Windows file from the Windows 95 and 98 years. The site
-looks like the software it shipped beside: grey dialogs, one-pixel bevels, a
-teal desktop, a help viewer. It is quiet, small and useful, as those programs
-were. The landing page is a few windows on a desktop; the atlas is the help
-file.
+`mss32.dll` is a 32-bit Windows file from the years of Windows 95 to Windows
+2000. The site looks like the software it shipped beside: warm grey windows,
+one-pixel bevels, a blue desktop, a help viewer. It is quiet, small and useful,
+as those programs were. The landing page is a few windows on a desktop with a
+working taskbar; the atlas is the help file.
 
 Era-correct, not a parody. No fake crashes, no assistant characters, no
 scanlines, no pixel blur, no joke dialogs. Never use Microsoft's logos, icons,
-sounds or product art, nor RAD's; every icon here is our own drawing.
+sounds or product art, nor RAD's. Icons come from win2kcss, whose icons are
+original drawings.
 
 ## Logo
 
 The seven-bar waveform with the OpenMiles name: `docs/logo-light.svg` on light,
 `docs/logo-dark.svg` on dark. The app icon is `docs/icon.svg`. Both are fixed.
-Never redraw, recolour, animate or crop them, and never put the logo on teal or
-on face grey: give it a white (or near-black) field. The blue to green gradient
-belongs to the logo alone; the title bar is the only other gradient.
+Never redraw, recolour, animate or crop them, and never put the logo on the
+desktop blue or on face grey: give it a white (or near-black) field. The blue
+to green gradient belongs to the logo alone; title bars are the only other
+gradient.
 
 ## Parts
 
-`shared/tokens.css` holds the colours, the type and the window chrome. Use its
-classes before writing new ones.
+Windows, title bars, buttons, fields, lists, trees, menus, the taskbar and the
+icons are [win2kcss](https://github.com/maci0/win2kcss) (MIT), pinned to a
+commit in `package.json`. Its [documentation](https://maci0.github.io/win2kcss/docs/)
+lists every class.
 
-- **Window** `.window`: raised frame, `.title-bar`, then a `.window-body`.
-- **Field** `.field`: sunken white area for anything read or chosen from.
-- **Button** `.button`: raised; pressed is sunken and shifts its label by 1 px.
-- **Group** `.group`: etched line with a caption, for related controls.
-- **Status bar** `.status-bar`: sunken cells at the foot of a window.
-- **Tabs** `.tabs`: property sheet tabs.
+- `shared/win2k.ts` names the sheets and icons the site uses and copies them
+  into the build. Add an icon there before using it.
+- `shared/site.css` holds the fonts, the text sizes and the resets.
+- `landing/style.css` and `atlas/atlas.css` hold layout, the oscilloscope and
+  the diagrams.
+
+A missing or broken component is fixed in win2kcss, then the pin moves. Do not
+restyle `win2k-` classes here beyond size and position.
 
 Corners are square. Depth comes from the bevels, never from a blurred shadow.
 A control that cannot be used does not look usable: draw no minimise, maximise
-or close button that does nothing.
+or close button that does nothing. The close button of the atlas leads back to
+the landing page.
 
 ## Colour
 
-Face grey, white fields, black text, navy selection, teal desktop. Meaning may
-use the sixteen VGA colours, in small areas such as a 12 px swatch or a
-diagram line, never as a page background. Colour is never the only signal.
+The `--sys-*` properties of win2kcss: face grey, white fields, black text, navy
+selection, blue desktop (`#3a6ea5`). Other colours keep to small areas such as
+an icon or a diagram line. Colour is never the only signal.
 
-The atlas also has a dark scheme: the same bevels on charcoal.
+The atlas also has a dark scheme, the class `win2k-dark`.
 
 ## Type
 
-- **Arimo**, drawn to the widths of Arial, for everything. Regular and bold.
+- **Tahoma** for the interface where the system has it, else **Arimo**, drawn
+  to the widths of Arial. Arimo is served with the site.
 - **Cousine**, drawn to the widths of Courier New, for code and identifiers.
+- Diagrams always use Arimo and Cousine: their boxes are measured at build time.
 
-Interface text is 14 px, reading text 16 px at 65 to 75 characters. Headings
-stay small, 20 to 28 px, bold: a dialog does not shout. No tracking tricks, no
-all capitals.
+Interface text is 13 px, reading text 15 px at up to about 75 characters.
+Headings stay small, 15 to 22 px, bold: a dialog does not shout. No tracking
+tricks, no all capitals.
 
 ## Voice
 
@@ -71,7 +80,7 @@ never plays without a click.
 
 ## Floor
 
-WCAG AA, visible focus (dotted rectangle inside the control, plus an outline
-where that is hard to see), keyboard access everywhere, touch targets of 44 px
-on coarse pointers, 320 px to 2560 px with no horizontal page scroll. Content
-reads without scripts. No external requests and no analytics.
+WCAG AA, visible focus, keyboard access everywhere, touch targets of 44 px on
+coarse pointers, 320 px to 2560 px with no horizontal page scroll. Forced
+colors keep every label and selection readable. Content reads without scripts.
+No external requests and no analytics.

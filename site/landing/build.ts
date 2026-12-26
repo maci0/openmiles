@@ -1,5 +1,5 @@
-// Writes the landing page into an output root. Shared fonts, tokens and brand
-// files are the caller's job: the page expects them under ./shared/.
+// Writes the landing page into an output root. Shared styles, fonts, icons and
+// brand files are the caller's job: the page expects them under ./shared/.
 import { readdirSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -14,7 +14,7 @@ function row(release: Release): string {
   const { version } = release;
   const checked = version === "9" ? " checked" : "";
   return `<tr>
-<th scope="row"><label><input type="radio" name="version" value="${version}"${checked}>${version}</label></th>
+<th scope="row"><label class="win2k-label"><input type="radio" class="win2k-radio" name="version" value="${version}"${checked}>${version}</label></th>
 <td class="years">${release.era}</td>
 <td class="adds">${release.adds}</td>
 <td class="num"><span>${release.exports}</span></td>
@@ -24,10 +24,10 @@ function row(release: Release): string {
 
 function topics(): { list: string; total: number } {
   let total = 0;
-  const items = SUBSYSTEMS.map(({ id, name }) => {
+  const items = SUBSYSTEMS.map(({ id, name, icon }) => {
     const count = readdirSync(join(MACHINES, id)).filter((file) => file.endsWith(".json")).length;
     total += count;
-    return `<li><a href="./atlas/#${id}">${name}</a> <span>${count}</span></li>`;
+    return `<li><a class="win2k-icon" href="./atlas/#${id}"><img src="shared/icons/${icon}.svg" alt="" width="32" height="32"><span class="win2k-icon-label">${name}</span></a></li>`;
   });
   return { list: items.join("\n"), total };
 }
@@ -57,6 +57,7 @@ export async function buildLanding(outDir: string): Promise<void> {
     command: BUILD.split(" ").map((word) => `<span>${word}</span>`).join(" "),
     topics: list,
     machines: `${total}`,
+    groups: `${SUBSYSTEMS.length}`,
   };
   const template = await Bun.file(join(HERE, "index.html")).text();
   const html = template.replace(/\{\{(\w+)\}\}/g, (_, name: string) => {

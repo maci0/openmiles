@@ -36,7 +36,7 @@ export function startMap(map: HTMLElement, status: HTMLElement, hint: HTMLElemen
       l.classList.toggle("is-on", l === selected && room.matches);
       l.classList.toggle("is-near", near.includes(l));
     }
-    for (const box of map.querySelectorAll("section")) box.classList.toggle("is-active", box.querySelector(".is-on") !== null);
+    for (const box of map.querySelectorAll("section")) box.classList.toggle("win2k-inactive", box.querySelector(".is-on") === null);
     hint.hidden = !room.matches;
     status.textContent = resting;
     svg.replaceChildren();

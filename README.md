@@ -13,9 +13,9 @@ file and the game plays through a current audio stack, on Windows or under
 [Wine](https://www.winehq.org/).
 
 [![CI](https://img.shields.io/github/actions/workflow/status/maci0/openmiles/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/maci0/openmiles/actions)
-[![Release](https://img.shields.io/github/v/release/maci0/openmiles?style=flat-square&label=release&color=008080)](https://github.com/maci0/openmiles/releases/latest)
-[![License: GPL-2.0-or-later](https://img.shields.io/badge/license-GPL--2.0--or--later-008080?style=flat-square)](LICENSE)
-[![Built with Zig](https://img.shields.io/badge/built%20with-Zig%200.17.1-008080?style=flat-square)](https://ziglang.org)
+[![Release](https://img.shields.io/github/v/release/maci0/openmiles?style=flat-square&label=release&color=3a6ea5)](https://github.com/maci0/openmiles/releases/latest)
+[![License: GPL-2.0-or-later](https://img.shields.io/badge/license-GPL--2.0--or--later-3a6ea5?style=flat-square)](LICENSE)
+[![Built with Zig](https://img.shields.io/badge/built%20with-Zig%200.17.1-3a6ea5?style=flat-square)](https://ziglang.org)
 
 [Website](https://maci0.github.io/openmiles/) |
 [State machine atlas](https://maci0.github.io/openmiles/atlas/) |

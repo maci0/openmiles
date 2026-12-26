@@ -1,3 +1,4 @@
+import { menuButton } from "../node_modules/win2kcss/src/js/menu.js";
 import { Deck } from "./deck.ts";
 import { type LogLine, Player, type View } from "./player.ts";
 import { CALLS, type Call } from "./sample.ts";
@@ -16,16 +17,35 @@ const LABELS = { done: "Play", stopped: "Play", playing: "Pause", paused: "Resum
 export function startPage(): void {
   startSound();
   startVersions();
+  startTaskbar();
+}
+
+/** The Start menu, and the taskbar button of the window in the middle of the screen. */
+function startTaskbar(): void {
+  menuButton(find(".win2k-start"));
+  const tasks = new Map([...document.querySelectorAll<HTMLAnchorElement>(".win2k-task")].map((task) => [must(document.querySelector(task.hash)), task]));
+  const middle = new Set<Element>();
+  const seen = new IntersectionObserver((entries) => {
+    for (const { target, isIntersecting } of entries) isIntersecting ? middle.add(target) : middle.delete(target);
+    const current = [...tasks.keys()].find((window) => middle.has(window));
+    if (!current) return; // Between two windows the last one stays pressed.
+    for (const [window, task] of tasks) {
+      if (window === current) task.setAttribute("aria-current", "true");
+      else task.removeAttribute("aria-current");
+    }
+  }, { rootMargin: "-35% 0px -64% 0px" });
+  for (const window of tasks.keys()) seen.observe(window);
 }
 
 function startSound(): void {
   const play = find<HTMLButtonElement>(".play");
   const log = find<HTMLOListElement>(".log");
-  const tray = find<HTMLElement>(".tray");
+  const tray = find<HTMLElement>(".win2k-tray");
   let testVisible = true;
 
   function show(view: View): void {
     play.setAttribute("aria-disabled", `${view.busy}`);
+    play.classList.toggle("is-playing", view.phase === "playing");
     text(".play-label", view.busy ? "Wait" : LABELS[view.phase]);
     text(".status", view.name);
     text(".tray-status", view.name);

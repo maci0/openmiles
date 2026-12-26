@@ -192,7 +192,7 @@ export function runMachine(stage: HTMLElement, machine: Machine): void {
   });
 
   const note = document.createElement("div");
-  note.className = "tip";
+  note.className = "win2k-tooltip note";
   note.hidden = true;
   sheet.append(note);
 

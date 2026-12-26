@@ -41,15 +41,15 @@ function problems(doc: Document): string[] {
     if (el.closest("svg") || el.matches("input")) continue;
     const { overflowX, overflowY, clipPath } = getComputedStyle(el);
     if (clipPath !== "none") continue;
-    if (overflowX !== "visible" && el.scrollWidth > el.clientWidth + 1 && !el.closest(".status-bar .grow")) out.push(`<${el.tagName} class="${el.className}"> cuts its content off by ${el.scrollWidth - el.clientWidth}px`);
+    if (overflowX !== "visible" && el.scrollWidth > el.clientWidth + 1 && !el.matches(".win2k-statusbar-pane")) out.push(`<${el.tagName} class="${el.className}"> cuts its content off by ${el.scrollWidth - el.clientWidth}px`);
     if (overflowY === "hidden" && el.scrollHeight > el.clientHeight + 1) out.push(`<${el.tagName} class="${el.className}"> cuts its content off below`);
   }
   // Text stays inside the control, cell, list or window it belongs to.
-  for (const el of all("h1, h2, .tool, .button, .title-bar, .group, .tree a, .tree summary, .list td, .list th, .terms dt, .terms dd, .map a, .calls h3, .calls li a, .calls li span, .surprises h3, .surprises li, .log button > span, .readouts > div, .dialog p, .status-bar b")) {
+  for (const el of all("h1, h2, .win2k-tool, .win2k-button, .win2k-titlebar, .win2k-groupbox, .win2k-tree-label, .list td, .list th, .terms dt, .terms dd, .map a, .calls h3, .calls li a, .calls li span, .surprises h3, .surprises li, .log button > span, .readouts > div, .dialog p, .win2k-statusbar b")) {
     const box = el.getBoundingClientRect();
     if (textBoxes(el).some((r) => r.left < box.left - 1 || r.right > box.right + 1)) out.push(`"${el.textContent?.slice(0, 60)}" leaves its box`);
   }
-  for (const list of all(".map ul, .tree, .log ol")) {
+  for (const list of all(".map ul, .win2k-tree, .log ol")) {
     const names = [...list.querySelectorAll("a, summary, button")].filter(seen).map((a) => ({ name: a.textContent, box: a.getBoundingClientRect() }));
     for (const [i, a] of names.entries()) for (const b of names.slice(i + 1)) if (overlap(a.box, b.box)) out.push(`"${a.name}" and "${b.name}" overlap`);
   }

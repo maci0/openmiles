@@ -1,12 +1,12 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="win2k win2k-accessible">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>OpenMiles: an open mss32.dll for old Windows games</title>
 <meta name="description" content="OpenMiles is a clean-room, open-source replacement for the Miles Sound System DLL. Put its mss32.dll in the game folder and old Windows games keep their sound on modern systems and Wine.">
 <link rel="canonical" href="https://maci0.github.io/openmiles/">
-<meta name="theme-color" content="#008080">
+<meta name="theme-color" content="#3a6ea5">
 <meta name="color-scheme" content="light">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="OpenMiles">
@@ -14,69 +14,82 @@
 <meta property="og:title" content="OpenMiles: an open mss32.dll for old Windows games">
 <meta property="og:description" content="A drop-in mss32.dll, so old Windows games keep their sound on modern systems and Wine.">
 <meta property="og:image" content="https://maci0.github.io/openmiles/shared/brand/og.png">
-<meta property="og:image:alt" content="The OpenMiles logo in a grey Windows 95 style window on a teal desktop">
+<meta property="og:image:alt" content="The OpenMiles logo in a Windows 2000 style window on a blue desktop">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="shared/brand/icon.svg" type="image/svg+xml">
-<link rel="preload" href="shared/fonts/arimo.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="shared/tokens.css">
+<link rel="stylesheet" href="shared/win2k.css">
+<link rel="stylesheet" href="shared/site.css">
 <link rel="stylesheet" href="{{style}}">
 <script>document.documentElement.classList.add("js")</script>
 <script type="module" src="{{app}}"></script>
 </head>
 <body>
-<a class="skip button" href="#install">Skip to the install steps</a>
+<a class="skip win2k-button" href="#install">Skip to the install steps</a>
+
+<ul class="desk" aria-label="Shortcuts">
+  <li><a class="win2k-icon" href="https://github.com/maci0/openmiles/releases/latest"><img src="shared/icons/package.svg" alt="" width="32" height="32"><span class="win2k-icon-label">Download</span></a></li>
+  <li><a class="win2k-icon" href="./atlas/"><img src="shared/icons/help.svg" alt="" width="32" height="32"><span class="win2k-icon-label">State machine atlas</span></a></li>
+  <li><a class="win2k-icon" href="https://github.com/maci0/openmiles"><img src="shared/icons/folder-open.svg" alt="" width="32" height="32"><span class="win2k-icon-label">Source code</span></a></li>
+  <li><a class="win2k-icon" href="https://github.com/maci0/openmiles/blob/main/CHANGELOG.md"><img src="shared/icons/text.svg" alt="" width="32" height="32"><span class="win2k-icon-label">Changelog</span></a></li>
+  <li><a class="win2k-icon" href="https://github.com/maci0/openmiles/issues"><img src="shared/icons/mail.svg" alt="" width="32" height="32"><span class="win2k-icon-label">Report a problem</span></a></li>
+</ul>
 
 <main id="top">
-<section class="window about" aria-label="OpenMiles">
-  <p class="title-bar"><img src="shared/brand/icon.svg" alt="">OpenMiles</p>
-  <div class="field splash">
+<section class="win2k-window about" id="about" aria-label="OpenMiles">
+  <div class="win2k-titlebar"><img src="shared/brand/icon.svg" alt="" width="16" height="16"><p class="win2k-titlebar-text">OpenMiles</p></div>
+  <div class="win2k-sunken splash">
     <h1><img src="shared/brand/logo-light.svg" alt="OpenMiles" width="480" height="120"></h1>
     <p>A drop-in <code>mss32.dll</code>, so old Windows games keep their sound on modern systems and Wine.</p>
   </div>
   <div class="actions">
-    <a class="button default" href="https://github.com/maci0/openmiles/releases/latest">Download</a>
-    <a class="button" href="./atlas/">Open the atlas</a>
-    <a class="button" href="https://github.com/maci0/openmiles">View source</a>
+    <a class="win2k-button win2k-default" href="https://github.com/maci0/openmiles/releases/latest">Download</a>
+    <a class="win2k-button" href="./atlas/">Open the atlas</a>
+    <a class="win2k-button" href="https://github.com/maci0/openmiles">View source</a>
   </div>
-  <div class="status-bar"><p class="grow">Free software, GPL-2.0-or-later</p><p>Windows and Wine</p></div>
+  <div class="win2k-statusbar"><p class="win2k-statusbar-pane">Free software, GPL-2.0-or-later</p><p class="win2k-statusbar-pane">Windows and Wine</p></div>
 </section>
 
-<section class="window test" id="test" aria-labelledby="test-title">
-  <h2 class="title-bar" id="test-title">Sound test</h2>
+<section class="win2k-window test" id="test" aria-labelledby="test-title">
+  <div class="win2k-titlebar"><img src="shared/icons/speaker.svg" alt="" width="16" height="16"><h2 class="win2k-titlebar-text" id="test-title">Sound test</h2></div>
   <div class="body">
-    <canvas class="scope" aria-hidden="true"></canvas>
+    <canvas class="win2k-sunken scope" aria-hidden="true"></canvas>
     <div class="transport">
-      <button type="button" class="button play"><span class="play-label">Play</span></button>
-      <button type="button" class="button" data-call="stop">Stop</button>
-      <button type="button" class="button" data-call="end">End</button>
+      <button type="button" class="win2k-button play"><img src="shared/icons/play.svg" alt="" width="16" height="16"><img src="shared/icons/pause.svg" alt="" width="16" height="16"><span class="play-label">Play</span></button>
+      <button type="button" class="win2k-button" data-call="stop"><img src="shared/icons/stop.svg" alt="" width="16" height="16">Stop</button>
+      <button type="button" class="win2k-button" data-call="end">End</button>
     </div>
     <p class="asked"><code>AIL_sample_status(S)</code> returns <code class="number">2</code>, <strong class="status">SMP_DONE</strong></p>
     <p class="meaning" role="status">Never played. Miles calls that done.</p>
-    <ol class="field log" aria-label="Calls made so far"></ol>
+    <ol class="win2k-listbox log" aria-label="Calls made so far"></ol>
     <p class="fine">A model of the DLL's sample handle and a loop written for this page, both running in your browser. It is not the DLL.</p>
     <noscript><p class="fine">The sound test needs JavaScript. The rest of the page does not.</p></noscript>
   </div>
 </section>
 
-<section class="window install" id="install" aria-labelledby="install-title">
-  <h2 class="title-bar" id="install-title">Install</h2>
-  <div class="body">
-    <p class="intro">Games that used the Miles Sound System keep a file called <code>mss32.dll</code> beside the program. You swap that one file.</p>
-    <ol class="steps">
-      <li><h3>Download</h3><p>Get the zip from the <a href="https://github.com/maci0/openmiles/releases/latest">latest release</a> and open it. The file you need is <code>mss32.dll</code>.</p></li>
-      <li><h3>Rename</h3><p>In the game’s folder, rename its own <code>mss32.dll</code> to <code>mss32-original.dll</code>. That is your way back.</p></li>
-      <li><h3>Copy</h3><p>Copy the new <code>mss32.dll</code> into the same folder. On Linux, add a second copy named <code>MSS32.DLL</code>, because capitals count there.</p></li>
-      <li><h3>Run</h3><p>Start the game as you always did, on Windows or through Wine. To undo it, delete the new file and rename the old one back.</p></li>
-    </ol>
+<section class="win2k-window win2k-wizard install" id="install" aria-labelledby="install-title">
+  <div class="win2k-titlebar"><img src="shared/icons/package.svg" alt="" width="16" height="16"><h2 class="win2k-titlebar-text" id="install-title">Install</h2></div>
+  <div class="win2k-wizard-page">
+    <div class="win2k-wizard-banner" aria-hidden="true"><img src="shared/icons/package.svg" alt="" width="96" height="96"></div>
+    <div class="win2k-wizard-body">
+      <h3 class="win2k-wizard-title">Swap one file</h3>
+      <p class="intro">Games that used the Miles Sound System keep a file called <code>mss32.dll</code> beside the program. You swap that one file.</p>
+      <ol class="steps">
+        <li><h4>Download</h4><p>Get the zip from the <a href="https://github.com/maci0/openmiles/releases/latest">latest release</a> and open it. The file you need is <code>mss32.dll</code>.</p></li>
+        <li><h4>Rename</h4><p>In the game’s folder, rename its own <code>mss32.dll</code> to <code>mss32-original.dll</code>. That is your way back.</p></li>
+        <li><h4>Copy</h4><p>Copy the new <code>mss32.dll</code> into the same folder. On Linux, add a second copy named <code>MSS32.DLL</code>, because capitals count there.</p></li>
+        <li><h4>Run</h4><p>Start the game as you always did, on Windows or through Wine. To undo it, delete the new file and rename the old one back.</p></li>
+      </ol>
+    </div>
   </div>
+  <div class="win2k-buttons"><a class="win2k-button win2k-default" href="https://github.com/maci0/openmiles/releases/latest">Download</a></div>
 </section>
 
-<section class="window versions" id="versions" aria-labelledby="versions-title">
-  <h2 class="title-bar" id="versions-title">Versions</h2>
+<section class="win2k-window versions" id="versions" aria-labelledby="versions-title">
+  <div class="win2k-titlebar"><img src="shared/icons/files.svg" alt="" width="16" height="16"><h2 class="win2k-titlebar-text" id="versions-title">Versions</h2></div>
   <div class="body">
     <p class="intro">Miles changed its functions from release to release, and a game only finds the ones it was built for. The zip holds version 9. To see which one your game shipped with, right-click its original <code>mss32.dll</code>, choose Properties, then Details, and read the file version.</p>
-    <div class="field list">
-      <table>
+    <div class="win2k-listview list">
+      <table class="win2k-table">
         <thead><tr><th scope="col">Version</th><th scope="col">Years</th><th scope="col">What it added</th><th scope="col" class="num">Exports</th><th scope="col">Checked against</th></tr></thead>
         <tbody>
 {{versions}}
@@ -84,55 +97,56 @@
       </table>
     </div>
     <p class="fine">Each build exports every name in the original DLL it was checked against.</p>
-    <fieldset class="group">
+    <fieldset class="win2k-groupbox">
       <legend>Build version <output class="chosen">9</output> yourself</legend>
-      <div class="command"><code class="field">{{command}}</code><button type="button" class="button copy">Copy</button></div>
+      <div class="command"><code class="win2k-console">{{command}}</code><button type="button" class="win2k-button copy">Copy</button></div>
     </fieldset>
   </div>
 </section>
 
-<section class="window limits" id="limits" aria-labelledby="limits-title">
-  <h2 class="title-bar" id="limits-title">What works and what does not</h2>
+<section class="win2k-window limits" id="limits" aria-labelledby="limits-title">
+  <div class="win2k-titlebar"><img src="shared/icons/info.svg" alt="" width="16" height="16"><h2 class="win2k-titlebar-text" id="limits-title">What works and what does not</h2></div>
   <div class="body pair">
     <div>
       <h3>Plays</h3>
-      <dl class="field">
-        <div><dt>Samples and streams</dt><dd>WAV, MP3 and FLAC, with volume, pan, pitch and loops.</dd></div>
-        <div><dt>MIDI and XMIDI</dt><dd>Real-time synthesis from an SF2 SoundFont, with loops, branches and beat callbacks.</dd></div>
-        <div><dt>3D sound</dt><dd>Distance, Doppler, cones, obstruction and occlusion.</dd></div>
-        <div><dt>Low-pass and reverb</dt><dd>For each sample, in real time.</dd></div>
-        <div><dt>Plugins</dt><dd>External <code>.asi</code> files load on version 5 and later.</dd></div>
+      <dl class="win2k-sunken">
+        <div><dt><img src="shared/icons/check.svg" alt="" width="16" height="16">Samples and streams</dt><dd>WAV, MP3 and FLAC, with volume, pan, pitch and loops.</dd></div>
+        <div><dt><img src="shared/icons/check.svg" alt="" width="16" height="16">MIDI and XMIDI</dt><dd>Real-time synthesis from an SF2 SoundFont, with loops, branches and beat callbacks.</dd></div>
+        <div><dt><img src="shared/icons/check.svg" alt="" width="16" height="16">3D sound</dt><dd>Distance, Doppler, cones, obstruction and occlusion.</dd></div>
+        <div><dt><img src="shared/icons/check.svg" alt="" width="16" height="16">Low-pass and reverb</dt><dd>For each sample, in real time.</dd></div>
+        <div><dt><img src="shared/icons/check.svg" alt="" width="16" height="16">Plugins</dt><dd>External <code>.asi</code> files load on version 5 and later.</dd></div>
       </dl>
     </div>
     <div>
       <h3>Silent or missing</h3>
-      <dl class="field">
-        <div><dt>Events, versions 8 and 9</dt><dd>A game can start one, time it and ask about it. No sound comes out yet.</dd></div>
-        <div><dt>CD audio</dt><dd>The game finds a drive and can press play. The drive stays quiet, so the game carries on without its CD music.</dd></div>
-        <div><dt>Ogg Vorbis</dt><dd>Samples need the game’s own <code>Mssogg.asi</code>. Streamed Ogg files stay silent even with it.</dd></div>
-        <div><dt>Bink Audio and Voxware speech</dt><dd>Not decoded.</dd></div>
+      <dl class="win2k-sunken">
+        <div><dt><img src="shared/icons/warning.svg" alt="" width="16" height="16">Events, versions 8 and 9</dt><dd>A game can start one, time it and ask about it. No sound comes out yet.</dd></div>
+        <div><dt><img src="shared/icons/warning.svg" alt="" width="16" height="16">CD audio</dt><dd>The game finds a drive and can press play. The drive stays quiet, so the game carries on without its CD music.</dd></div>
+        <div><dt><img src="shared/icons/warning.svg" alt="" width="16" height="16">Ogg Vorbis</dt><dd>Samples need the game’s own <code>Mssogg.asi</code>. Streamed Ogg files stay silent even with it.</dd></div>
+        <div><dt><img src="shared/icons/warning.svg" alt="" width="16" height="16">Bink Audio and Voxware speech</dt><dd>Not decoded.</dd></div>
       </dl>
     </div>
     <p class="fine">One game is on the tested list so far: Europa 1400: The Guild, Gold Edition. Every function has a row in the <a href="https://github.com/maci0/openmiles/blob/main/docs/API_STATUS.md">status list</a>.</p>
   </div>
 </section>
 
-<section class="window atlas" id="atlas" aria-labelledby="atlas-title">
-  <h2 class="title-bar" id="atlas-title">State machine atlas</h2>
+<section class="win2k-window atlas" id="atlas" aria-labelledby="atlas-title">
+  <div class="win2k-titlebar"><img src="shared/icons/help.svg" alt="" width="16" height="16"><h2 class="win2k-titlebar-text" id="atlas-title">State machine atlas</h2></div>
   <div class="body">
     <p class="intro">How each part of the library behaves, drawn as {{machines}} state machines you can run in the browser. Every step links to its line of source.</p>
-    <ul class="field topics">
+    <ul class="win2k-listview topics">
 {{topics}}
     </ul>
-    <div class="actions"><a class="button default" href="./atlas/">Open the atlas</a></div>
+    <div class="actions"><a class="win2k-button win2k-default" href="./atlas/">Open the atlas</a></div>
   </div>
+  <div class="win2k-statusbar"><p class="win2k-statusbar-pane">{{groups}} objects</p><p class="win2k-statusbar-pane">{{machines}} machines</p></div>
 </section>
 
-<footer class="window credits" id="credits">
-  <h2 class="title-bar">About OpenMiles</h2>
+<footer class="win2k-window credits" id="credits">
+  <div class="win2k-titlebar"><img src="shared/icons/info.svg" alt="" width="16" height="16"><h2 class="win2k-titlebar-text">About OpenMiles</h2></div>
   <div class="body">
     <p>OpenMiles is free software under the <a href="https://github.com/maci0/openmiles/blob/main/LICENSE">GNU General Public License</a>, version 2 or any later version. It is a clean-room reimplementation, written in <a href="https://ziglang.org/">Zig</a>, and contains no code from the original Miles Sound System. It is not affiliated with RAD Game Tools or Epic Games.</p>
-    <p>It builds on <a href="https://github.com/mackron/miniaudio">miniaudio</a> 0.11.25 (MIT-0 or public domain), <a href="https://github.com/schellingb/TinySoundFont">TinySoundFont</a> 0.9 (MIT) and TinyMidiLoader 0.7 (zlib). This page is set in Arimo and Cousine (SIL Open Font License).</p>
+    <p>It builds on <a href="https://github.com/mackron/miniaudio">miniaudio</a> 0.11.25 (MIT-0 or public domain), <a href="https://github.com/schellingb/TinySoundFont">TinySoundFont</a> 0.9 (MIT) and TinyMidiLoader 0.7 (zlib). The windows, controls and icons on this site are <a href="https://maci0.github.io/win2kcss/">win2kcss</a> (MIT), set in Tahoma or, where that is missing, Arimo, with Cousine for code (both SIL Open Font License).</p>
     <ul class="links">
       <li><a href="https://github.com/maci0/openmiles/releases">Releases</a></li>
       <li><a href="https://github.com/maci0/openmiles/blob/main/CHANGELOG.md">Changelog</a></li>
@@ -143,14 +157,30 @@
 </footer>
 </main>
 
-<nav class="taskbar" aria-label="Main">
-  <a class="button home" href="#top"><img src="shared/brand/icon.svg" alt="" width="16" height="16"><span>OpenMiles</span></a>
-  <a class="button" href="#install">Install</a>
-  <a class="button" href="#versions">Versions</a>
-  <a class="button" href="#limits">Limits</a>
-  <a class="button" href="./atlas/">Atlas</a>
-  <a class="button spare" href="https://github.com/maci0/openmiles">GitHub</a>
-  <p class="tray" hidden><span class="tray-status">SMP_PLAYING</span><button type="button" class="button" data-call="stop">Stop</button></p>
+<nav class="win2k-taskbar" aria-label="Main">
+    <button type="button" class="win2k-button win2k-start" aria-haspopup="menu"><img src="shared/icons/start.svg" alt="" width="16" height="16">Start</button>
+    <div class="win2k-menu win2k-start-menu" role="menu" aria-label="Start">
+      <div class="win2k-start-banner" aria-hidden="true">OpenMiles</div>
+      <div><a class="win2k-menu-item" role="menuitem" href="#install"><img src="shared/icons/package.svg" alt="" width="24" height="24"><span>Install</span></a></div>
+      <div><a class="win2k-menu-item" role="menuitem" href="#versions"><img src="shared/icons/files.svg" alt="" width="24" height="24"><span>Versions</span></a></div>
+      <div><a class="win2k-menu-item" role="menuitem" href="#limits"><img src="shared/icons/info.svg" alt="" width="24" height="24"><span>What works</span></a></div>
+      <div><a class="win2k-menu-item" role="menuitem" href="./atlas/"><img src="shared/icons/help.svg" alt="" width="24" height="24"><span>State machine atlas</span></a></div>
+      <hr class="win2k-separator">
+      <div><a class="win2k-menu-item" role="menuitem" href="https://github.com/maci0/openmiles/releases/latest"><img src="shared/icons/update.svg" alt="" width="24" height="24"><span>Download</span></a></div>
+      <div><a class="win2k-menu-item" role="menuitem" href="https://github.com/maci0/openmiles"><img src="shared/icons/folder-open.svg" alt="" width="24" height="24"><span>Source code</span></a></div>
+      <div><a class="win2k-menu-item" role="menuitem" href="https://github.com/maci0/openmiles/issues"><img src="shared/icons/mail.svg" alt="" width="24" height="24"><span>Report a problem</span></a></div>
+    </div>
+    <span class="win2k-separator"></span>
+    <span class="win2k-gripper"></span>
+    <div class="win2k-tasks">
+      <a class="win2k-button win2k-task" href="#about"><img src="shared/brand/icon.svg" alt="" width="16" height="16"><span>OpenMiles</span></a>
+      <a class="win2k-button win2k-task" href="#test"><img src="shared/icons/speaker.svg" alt="" width="16" height="16"><span>Sound test</span></a>
+      <a class="win2k-button win2k-task" href="#install"><img src="shared/icons/package.svg" alt="" width="16" height="16"><span>Install</span></a>
+      <a class="win2k-button win2k-task" href="#versions"><img src="shared/icons/files.svg" alt="" width="16" height="16"><span>Versions</span></a>
+      <a class="win2k-button win2k-task" href="#limits"><img src="shared/icons/info.svg" alt="" width="16" height="16"><span>What works</span></a>
+      <a class="win2k-button win2k-task" href="#atlas"><img src="shared/icons/help.svg" alt="" width="16" height="16"><span>Atlas</span></a>
+    </div>
+    <div class="win2k-tray" hidden><span class="tray-status">SMP_PLAYING</span><button type="button" class="win2k-tool" data-call="stop"><img src="shared/icons/stop.svg" alt="" width="16" height="16">Stop</button></div>
 </nav>
 </body>
 </html>

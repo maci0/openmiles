@@ -17,12 +17,10 @@ describe("the atlas data", () => {
     }
   });
 
-  test("every subsystem has a place in the tree, a line about it and a VGA colour of its own", () => {
+  test("every subsystem has a place in the tree, a line about it and an icon of its own", () => {
     const used = new Set(machines.map((m) => m.subsystem));
     for (const id of used) expect(SUBSYSTEMS.find((s) => s.id === id)?.about.length ?? 0).toBeGreaterThan(20);
-    const vga = ["maroon", "green", "olive", "navy", "purple", "teal", "gray", "red", "lime", "yellow", "blue", "fuchsia", "aqua"];
-    expect(SUBSYSTEMS.map((s) => s.colour).filter((c) => !vga.includes(c))).toEqual([]);
-    expect(new Set(SUBSYSTEMS.map((s) => s.colour)).size).toBe(SUBSYSTEMS.length);
+    expect(new Set(SUBSYSTEMS.map((s) => s.icon)).size).toBe(SUBSYSTEMS.length);
     expect(SUBSYSTEMS.filter((s) => !used.has(s.id))).toEqual([]);
   });
 

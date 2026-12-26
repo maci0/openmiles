@@ -5,4 +5,4 @@ try {
 } catch {
   // Storage can be blocked; the system preference still applies.
 }
-document.documentElement.dataset.theme = saved === "dark" || saved === "light" ? saved : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+if (saved === "dark" || (saved !== "light" && matchMedia("(prefers-color-scheme: dark)").matches)) document.documentElement.classList.add("win2k-dark");

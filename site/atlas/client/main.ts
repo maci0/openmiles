@@ -10,12 +10,13 @@ const version = new URL(import.meta.url).search;
 
 function startTheme(button: HTMLButtonElement): void {
   const root = document.documentElement;
-  const say = () => button.setAttribute("aria-pressed", String(root.dataset.theme === "dark"));
+  const dark = () => root.classList.contains("win2k-dark");
+  const say = () => button.setAttribute("aria-pressed", String(dark()));
   button.hidden = false;
   button.addEventListener("click", () => {
-    root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
+    root.classList.toggle("win2k-dark");
     try {
-      localStorage.setItem("openmiles-theme", root.dataset.theme);
+      localStorage.setItem("openmiles-theme", dark() ? "dark" : "light");
     } catch {
       // Without storage the choice lasts for this page only.
     }
@@ -27,7 +28,7 @@ function startTheme(button: HTMLButtonElement): void {
 function startContents(contents: HTMLElement): void {
   const here = contents.querySelector<HTMLElement>("[aria-current]");
   const reveal = () => {
-    if (here) contents.scrollTop = here.offsetTop - contents.clientHeight / 2;
+    if (here) contents.scrollTop = here.getBoundingClientRect().top - contents.getBoundingClientRect().top + contents.scrollTop - contents.clientHeight / 2;
   };
   reveal();
   contents.addEventListener("toggle", (e) => e.target === contents && reveal());
@@ -72,11 +73,16 @@ async function startMissing(missing: HTMLElement, suggest: HTMLElement): Promise
     const items = ((await found.json()) as Item[]).filter((i) => i.k === "m" || i.k === "c");
     const hits = search(items, words).slice(0, 3);
     if (!hits.length) return;
-    suggest.innerHTML = html`<p>Pages with a similar name:</p><ul class="field">${hits.map((h) => html`<li><a href="${atlas + h.u}">${h.t}</a></li>`)}</ul>`.text;
+    suggest.innerHTML = html`<p>Pages with a similar name:</p><ul class="win2k-listbox">${hits.map((h) => html`<li><a class="win2k-listbox-item" href="${atlas + h.u}">${h.t}</a></li>`)}</ul>`.text;
     suggest.hidden = false;
   } catch {
     // Without suggestions the links below still lead on.
   }
+}
+
+// The pane scrolls, not the page, so the keys that scroll have to reach it.
+function startPane(pane: HTMLElement): void {
+  if (!location.hash && getComputedStyle(pane).overflowY === "auto") pane.focus({ preventScroll: true });
 }
 
 const get = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector);
@@ -84,6 +90,8 @@ const theme = get<HTMLButtonElement>("[data-theme-toggle]");
 if (theme) startTheme(theme);
 const contents = get("#contents");
 if (contents) startContents(contents);
+const pane = get(".pane");
+if (pane) startPane(pane);
 const find = get("[data-find]");
 if (find) startSearch(find, atlas, version);
 const map = get("[data-map]");

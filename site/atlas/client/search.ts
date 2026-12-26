@@ -56,7 +56,7 @@ export function startSearch(root: HTMLElement, atlas: string, version: string): 
     if (!items || input.value.trim() !== query) return;
     const hits = search(items, query);
     list.innerHTML = hits.length
-      ? hits.map((h, i) => `<a role="option" tabindex="-1" id="hit-${i}" aria-selected="false" href="${escapeHtml(atlas + h.u)}"><span>${escapeHtml(h.t)}</span> <span class="where">${h.k === "m" ? "" : `${KINDS[h.k]}, `}${escapeHtml(h.w)}</span></a>`).join("")
+      ? hits.map((h, i) => `<a class="win2k-listbox-item" role="option" tabindex="-1" id="hit-${i}" aria-selected="false" href="${escapeHtml(atlas + h.u)}"><span>${escapeHtml(h.t)}</span> <span class="where">${h.k === "m" ? "" : `${KINDS[h.k]}, `}${escapeHtml(h.w)}</span></a>`).join("")
       : `<p>Nothing for "${escapeHtml(query)}". Try a call such as AIL_start_sample, or part of a state name.</p>`;
     choose(0);
   };

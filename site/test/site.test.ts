@@ -48,7 +48,7 @@ describe("the built site", () => {
 
   test("everything a host needs is there", () => {
     const all = files(outs.fixture);
-    for (const f of ["atlas/index.html", "atlas/map/index.html", "atlas/calls/index.html", "atlas/findings/index.html", "atlas/voice/index.html", "shared/tokens.css", "shared/fonts/arimo.woff2", "shared/fonts/cousine-400.woff2", "shared/fonts/cousine-700.woff2", "shared/fonts/arimo-OFL.txt", "shared/fonts/cousine-OFL.txt", "shared/brand/icon.svg", "404.html", ".nojekyll", "robots.txt", "sitemap.xml"]) expect(all).toContain(f);
+    for (const f of ["atlas/index.html", "atlas/map/index.html", "atlas/calls/index.html", "atlas/findings/index.html", "atlas/voice/index.html", "shared/win2k.css", "shared/win2k-LICENSE.txt", "shared/site.css", "shared/icons/play.svg", "shared/fonts/arimo.woff2", "shared/fonts/cousine-400.woff2", "shared/fonts/cousine-700.woff2", "shared/fonts/arimo-OFL.txt", "shared/fonts/cousine-OFL.txt", "shared/brand/icon.svg", "404.html", ".nojekyll", "robots.txt", "sitemap.xml"]) expect(all).toContain(f);
     expect(all.filter((f) => f.endsWith(".ts"))).toEqual([]);
     expect(read(outs.fixture, "sitemap.xml")).toContain(`<loc>${HOME}atlas/voice/</loc>`);
   });
@@ -128,7 +128,7 @@ describe("the built site", () => {
     const machines = files(outs.real).filter((f) => /^atlas\/[^/]+\/index\.html$/.test(f) && read(outs.real, f).includes('id="machine"'));
     const index = read(outs.real, "atlas/index.html");
     const listed = [...index.matchAll(/<tr><td><a href="([^"]+)\/"/g)].map((m) => m[1] as string);
-    const tree = [...index.matchAll(/<li><a href="\.\.\/atlas\/([^"]+)\/"/g)].map((m) => m[1]);
+    const tree = [...index.matchAll(/<li><a class="win2k-tree-label" href="\.\.\/atlas\/([^"]+)\/"/g)].map((m) => m[1]);
     expect(listed.length).toBeGreaterThan(0);
     expect(listed.toSorted()).toEqual(machines.map((f) => f.split("/")[1] as string).sort());
     expect(tree).toEqual(listed);
@@ -138,7 +138,7 @@ describe("the built site", () => {
     const page = read(outs.fixture, "atlas/voice/index.html");
     expect(page.match(/<details open>/g)?.length).toBe(1);
     expect(page.match(/ aria-current="page"/g)?.length).toBe(1);
-    expect(page).toContain('<a href="../../atlas/voice/" aria-current="page">Voice playback</a>');
+    expect(page).toContain('<a class="win2k-tree-label" href="../../atlas/voice/" aria-current="page">Voice playback</a>');
   });
 
   test("data cannot close the script element it is stored in", () => {
@@ -162,5 +162,11 @@ describe("search", () => {
     expect(search(items(), "zzqx")).toEqual([]);
     expect(match("Sample playback", "playbak")).toBeGreaterThan(0);
     expect(match("Timer tick", "tick")).toBeGreaterThan(match("Statistick", "tick"));
+  });
+  test("names each machine of a call once", () => {
+    for (const item of (JSON.parse(read(outs.real, "atlas/assets/search.json")) as Item[]).filter((i) => i.k === "c")) {
+      const machines = item.w.split(", ");
+      expect(new Set(machines).size).toBe(machines.length);
+    }
   });
 });

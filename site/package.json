@@ -17,6 +17,7 @@
     "@fontsource-variable/arimo": "5.3.1",
     "@fontsource/cousine": "5.3.1",
     "@types/bun": "1.5.0",
-    "typescript": "7.1.2"
+    "typescript": "7.1.2",
+    "win2kcss": "github:maci0/win2kcss#480adbd2fd7a87cceed19f2a416442493f99d590"
   }
 }

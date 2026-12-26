@@ -30,7 +30,7 @@ function key(sim: Sim, e: EventStatus, n: number): Markup {
   const event = eventOf(sim.machine, e.id);
   const t = sim.machine.transitions[e.ready];
   const to = !t || t.to === "*" || t.to === sim.state ? "stays here" : `to ${labelOf(sim.machine, t.to)}`;
-  return html`<li><button type="button" class="button" data-fire="${e.id}" data-key="fire ${e.id}" title="${event?.doc}"><kbd>${n < 10 ? n : n === 10 ? 0 : ""}</kbd><span>${eventText(event?.label ?? e.id)} <small>${to}</small></span></button></li>`;
+  return html`<li><button type="button" class="win2k-button" data-fire="${e.id}" data-key="fire ${e.id}" title="${event?.doc}"><kbd class="win2k-kbd">${n < 10 ? n : n === 10 ? 0 : ""}</kbd><span>${eventText(event?.label ?? e.id)} <small>${to}</small></span></button></li>`;
 }
 
 function blockedKey(sim: Sim, e: EventStatus): Markup {
@@ -50,7 +50,7 @@ export function valuesPanel(sim: Sim): Markup {
   const inputs = m.variables.filter((v) => v.role === "input");
   const rest = m.variables.filter((v) => v.role !== "input");
   const changes = sim.log.at(-1)?.changes ?? [];
-  return html`${inputs.length > 0 && html`<fieldset class="group"><legend>Inputs</legend><ul class="inputs">${inputs.map((v) => html`<li title="${v.doc}">${control(v, sim.env[v.name] ?? v.init)}</li>`)}</ul></fieldset>`}${rest.length > 0 && html`<fieldset class="group"><legend>Variables</legend><dl class="field readouts">${rest.map((v) => {
+  return html`${inputs.length > 0 && html`<fieldset class="win2k-groupbox"><legend>Inputs</legend><ul class="inputs">${inputs.map((v) => html`<li title="${v.doc}">${control(v, sim.env[v.name] ?? v.init)}</li>`)}</ul></fieldset>`}${rest.length > 0 && html`<fieldset class="win2k-groupbox"><legend>Variables</legend><dl class="win2k-sunken readouts">${rest.map((v) => {
     const c = changes.find((x) => x.name === v.name);
     return html`<div title="${v.doc}"${c && raw(' class="changed"')}><dt><code>${raw(breakable(v.name))}</code></dt><dd>${c && html`<s>${showValue(v, c.from)}</s> `}${showValue(v, sim.env[v.name] ?? v.init)}</dd></div>`;
   })}</dl></fieldset>`}`;
@@ -58,11 +58,11 @@ export function valuesPanel(sim: Sim): Markup {
 
 function control(v: Variable, value: number): Markup {
   const name = html`<code>${raw(breakable(v.name))}</code>`;
-  if (v.type === "bool") return html`<label class="check"><input type="checkbox" data-set="${v.name}" data-key="set ${v.name}"${value ? raw(" checked") : ""}>${name}</label>`;
+  if (v.type === "bool") return html`<label class="win2k-label"><input type="checkbox" class="win2k-checkbox" data-set="${v.name}" data-key="set ${v.name}"${value ? raw(" checked") : ""}>${name}</label>`;
   const range = html`${v.min !== undefined && html` min="${v.min}"`}${v.max !== undefined && html` max="${v.max}"`}`;
-  const nudge = (by: number, word: string, d: string, stop: number | undefined) =>
-    html`<button type="button" class="button" data-nudge="${v.name}" data-by="${by}" data-key="${word} ${v.name}" aria-label="${word} ${v.name}"${value === stop ? raw(" disabled") : ""}><svg viewBox="0 0 8 8" aria-hidden="true"><path d="${d}"/></svg></button>`;
-  return html`<div class="spin"><label for="set-${v.name}">${name}</label><span><input class="field" type="number" inputmode="numeric" step="1" id="set-${v.name}" data-set="${v.name}" data-key="set ${v.name}" value="${value}"${range}>${nudge(-1, "Lower", "M0 2h8L4 6z", v.min)}${nudge(1, "Raise", "M0 6h8L4 2z", v.max)}</span></div>`;
+  const nudge = (by: number, word: string, kind: string, stop: number | undefined) =>
+    html`<button type="button" class="win2k-spin-${kind}" data-nudge="${v.name}" data-by="${by}" data-key="${word} ${v.name}" aria-label="${word} ${v.name}"${value === stop ? raw(" disabled") : ""}></button>`;
+  return html`<div class="spin"><label for="set-${v.name}">${name}</label><span class="win2k-spinner"><input class="win2k-edit" type="number" inputmode="numeric" step="1" id="set-${v.name}" data-set="${v.name}" data-key="set ${v.name}" value="${value}"${range}>${nudge(1, "Raise", "up", v.max)}${nudge(-1, "Lower", "down", v.min)}</span></div>`;
 }
 
 // The run so far, one line for each move. A line takes the run back to that move.

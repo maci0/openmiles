@@ -1,0 +1,39 @@
+/* Type and page basics for both parts of the site, on top of win2kcss. Contract: site/DESIGN.md. */
+@font-face {
+  font-family: "Arimo";
+  src: url("./fonts/arimo.woff2") format("woff2");
+  font-weight: 400 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Cousine";
+  src: url("./fonts/cousine-400.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Cousine";
+  src: url("./fonts/cousine-700.woff2") format("woff2");
+  font-weight: 700;
+  font-display: swap;
+}
+
+:root {
+  /* Tahoma where the system has it, as Windows 2000 did. */
+  --win2k-font: Tahoma, "Arimo", "Liberation Sans", Arial, sans-serif;
+  --win2k-font-mono: "Cousine", "Courier New", "Liberation Mono", monospace;
+  --win2k-font-size: 13px;
+  --reading: 15px;
+}
+
+*, ::before, ::after { box-sizing: border-box; }
+/* biome-ignore lint/complexity/noImportantStyles: hidden must win over any display value. */
+[hidden] { display: none !important; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; }
+h1, h2, h3, p, ul, ol, dl, dd { margin: 0; }
+ul, ol { padding: 0; list-style: none; }
+code { font-family: var(--win2k-font-mono); }
+.skip { position: fixed; top: 4px; left: 4px; z-index: 1000; }
+.skip:not(:focus) { transform: translateY(-200%); }
+.win2k-titlebar { min-height: 22px; }
