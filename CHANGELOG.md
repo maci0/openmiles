@@ -33,6 +33,23 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-28
+
+### Added
+
+- Website at <https://maci0.github.io/openmiles/>, built from `site/`. Its
+  "Check a game" window reads a game's original `mss32.dll` or its program in
+  the browser and names the `-Dmss-version` build it needs.
+- State machine atlas: 77 machines under `docs/statemachines/`, each step
+  cited to its source line, runnable at
+  <https://maci0.github.io/openmiles/atlas/>.
+
+### Changed
+
+- The README opens with the installation steps and says that the release zip
+  holds the MSS 9 build. No API, export or runtime behavior change since
+  0.15.0.
+
 ## [0.15.0] - 2026-12-25
 
 ### Changed
@@ -4971,7 +4988,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/maci0/openmiles/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/maci0/openmiles/compare/v0.14.38...v0.15.0
 [0.14.38]: https://github.com/maci0/openmiles/compare/v0.14.37...v0.14.38
 [0.14.37]: https://github.com/maci0/openmiles/compare/v0.14.36...v0.14.37
