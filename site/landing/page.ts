@@ -1,4 +1,5 @@
 import { menuButton } from "../node_modules/win2kcss/src/js/menu.ts";
+import { startCheck } from "./properties.ts";
 import { Deck } from "./deck.ts";
 import { type LogLine, Player, type View } from "./player.ts";
 import { CALLS, type Call } from "./sample.ts";
@@ -16,7 +17,7 @@ const LABELS = { done: "Play", stopped: "Play", playing: "Pause", paused: "Resum
 /** Wire the page up. Reading works without any of this. */
 export function startPage(): void {
   startSound();
-  startVersions();
+  startCheck(startVersions());
   startTaskbar();
 }
 
@@ -101,19 +102,21 @@ function startSound(): void {
   show(player.view());
 }
 
-function startVersions(): void {
+/** Returns what puts a version into the command, listed or not. */
+function startVersions(): (version: string) => void {
   const command = find<HTMLElement>(".command code");
   const flag = must(command.lastElementChild);
   const copy = find<HTMLButtonElement>(".copy");
-  for (const input of document.querySelectorAll<HTMLInputElement>("[name=version]")) {
-    const choose = (): void => {
-      if (!input.checked) return;
-      text(".chosen", input.value);
-      flag.textContent = `-Dmss-version=${input.value}`;
-      copy.textContent = "Copy";
-    };
-    input.addEventListener("change", choose);
-    choose(); // A reload keeps the choice in some browsers.
+  const inputs = [...document.querySelectorAll<HTMLInputElement>("[name=version]")];
+  const choose = (version: string): void => {
+    for (const input of inputs) input.checked = input.value === version;
+    text(".chosen", version);
+    flag.textContent = `-Dmss-version=${version}`;
+    copy.textContent = "Copy";
+  };
+  for (const input of inputs) {
+    input.addEventListener("change", () => choose(input.value));
+    if (input.checked) choose(input.value); // A reload keeps the choice in some browsers.
   }
   copy.addEventListener("click", async () => {
     try {
@@ -124,4 +127,5 @@ function startVersions(): void {
       copy.textContent = "Selected";
     }
   });
+  return choose;
 }

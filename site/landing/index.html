@@ -69,13 +69,26 @@
   </div>
 </section>
 
+<section class="win2k-window check" id="check" aria-labelledby="check-title" data-exports="{{exports}}">
+  <div class="win2k-titlebar"><img src="shared/icons/folder-search.svg" alt="" width="16" height="16"><h2 class="win2k-titlebar-text" id="check-title">Check a game</h2></div>
+  <div class="body">
+    <p class="intro">Which version does your game need? Drop its original <code>mss32.dll</code> or its program, the <code>.exe</code>, anywhere on this page.</p>
+    <div class="win2k-drop">
+      <img src="shared/icons/folder-open.svg" alt="" width="32" height="32">
+      <span>Drag a file here, or click to look for it.</span>
+      <input type="file" accept=".dll,.exe,.orig,.bak" aria-label="The game’s mss32.dll or program">
+    </div>
+    <div class="under"><p class="fine">The file is read in your browser and is not sent anywhere.</p><button type="button" class="win2k-button example">Show an example</button></div>
+  </div>
+</section>
+
 <section class="win2k-window win2k-wizard install" id="install" aria-labelledby="install-title">
   <div class="win2k-titlebar"><img src="shared/icons/package.svg" alt="" width="16" height="16"><h2 class="win2k-titlebar-text" id="install-title">Install</h2></div>
   <div class="win2k-wizard-page">
     <div class="win2k-wizard-banner" aria-hidden="true"><img src="shared/icons/package.svg" alt="" width="96" height="96"></div>
     <div class="win2k-wizard-body">
       <h3 class="win2k-wizard-title">Swap one file</h3>
-      <p class="intro">Games that used the Miles Sound System keep a file called <code>mss32.dll</code> beside the program. You swap that one file.</p>
+      <p class="intro">Games that used the Miles Sound System keep a file called <code>mss32.dll</code> beside the program. You swap that one file. The zip fits games made for Miles 9<span class="with-js">, so <a href="#check">check yours</a> first</span>.</p>
       <ol class="steps">
         <li><h4>Download</h4><p>Get the zip from the <a href="https://github.com/maci0/openmiles/releases/latest">latest release</a> and open it. The file you need is <code>mss32.dll</code>.</p></li>
         <li><h4>Rename</h4><p>In the game’s folder, rename its own <code>mss32.dll</code> to <code>mss32-original.dll</code>. That is your way back.</p></li>
@@ -90,7 +103,7 @@
 <section class="win2k-window versions" id="versions" aria-labelledby="versions-title">
   <div class="win2k-titlebar"><img src="shared/icons/files.svg" alt="" width="16" height="16"><h2 class="win2k-titlebar-text" id="versions-title">Versions</h2></div>
   <div class="body">
-    <p class="intro">Miles changed its functions from release to release, and a game only finds the ones it was built for. The zip holds version 9. To see which one your game shipped with, right-click its original <code>mss32.dll</code>, choose Properties, then Details, and read the file version.</p>
+    <p class="intro">Miles changed its functions from release to release, and a game only finds the ones it was built for. The zip holds version 9. To see which one your game shipped with, <span class="with-js"><a href="#check">check its file here</a>, or </span>right-click its original <code>mss32.dll</code>, choose Properties, then Details, and read the file version.</p>
     <div class="win2k-listview list">
       <table class="win2k-table">
         <thead><tr><th scope="col">Version</th><th scope="col">Years</th><th scope="col">What it added</th><th scope="col" class="num">Exports</th><th scope="col">Checked against</th></tr></thead>
@@ -164,6 +177,7 @@
     <button type="button" class="win2k-button win2k-start" aria-haspopup="menu"><img src="shared/icons/start.svg" alt="" width="16" height="16">Start</button>
     <div class="win2k-menu win2k-start-menu" role="menu" aria-label="Start">
       <div class="win2k-start-banner" aria-hidden="true">OpenMiles</div>
+      <div class="with-js"><a class="win2k-menu-item" role="menuitem" href="#check"><img src="shared/icons/folder-search.svg" alt="" width="24" height="24"><span>Check a game</span></a></div>
       <div><a class="win2k-menu-item" role="menuitem" href="#install"><img src="shared/icons/package.svg" alt="" width="24" height="24"><span>Install</span></a></div>
       <div><a class="win2k-menu-item" role="menuitem" href="#versions"><img src="shared/icons/files.svg" alt="" width="24" height="24"><span>Versions</span></a></div>
       <div><a class="win2k-menu-item" role="menuitem" href="#limits"><img src="shared/icons/info.svg" alt="" width="24" height="24"><span>What works</span></a></div>
@@ -178,6 +192,7 @@
     <div class="win2k-tasks">
       <a class="win2k-button win2k-task" href="#about"><img src="shared/brand/icon.svg" alt="" width="16" height="16"><span>OpenMiles</span></a>
       <a class="win2k-button win2k-task" href="#test"><img src="shared/icons/speaker.svg" alt="" width="16" height="16"><span>Sound test</span></a>
+      <a class="win2k-button win2k-task with-js" href="#check"><img src="shared/icons/folder-search.svg" alt="" width="16" height="16"><span>Check a game</span></a>
       <a class="win2k-button win2k-task" href="#install"><img src="shared/icons/package.svg" alt="" width="16" height="16"><span>Install</span></a>
       <a class="win2k-button win2k-task" href="#versions"><img src="shared/icons/files.svg" alt="" width="16" height="16"><span>Versions</span></a>
       <a class="win2k-button win2k-task" href="#limits"><img src="shared/icons/info.svg" alt="" width="16" height="16"><span>What works</span></a>
@@ -185,5 +200,38 @@
     </div>
     <div class="win2k-tray" hidden><span class="tray-status">SMP_PLAYING</span><button type="button" class="win2k-tool" data-call="stop"><img src="shared/icons/stop.svg" alt="" width="16" height="16">Stop</button></div>
 </nav>
+
+<dialog class="win2k-window win2k-dialog properties" aria-labelledby="properties-title">
+  <div class="win2k-titlebar"><span class="win2k-titlebar-text" id="properties-title">Properties</span><button type="button" class="win2k-titlebar-btn win2k-close" aria-label="Close"></button></div>
+  <div class="sheet">
+    <div class="win2k-tabs" role="tablist" aria-label="Properties">
+      <button type="button" class="win2k-tab" role="tab" aria-selected="true" aria-controls="page-general" id="tab-general">General</button>
+      <button type="button" class="win2k-tab" role="tab" aria-selected="false" aria-controls="page-functions" id="tab-functions">Functions</button>
+    </div>
+    <div class="win2k-tab-page" role="tabpanel" id="page-general" aria-labelledby="tab-general">
+      <div class="file"><img src="shared/icons/file-system.svg" alt="" width="32" height="32"><strong data-file="name"></strong></div>
+      <hr class="win2k-separator">
+      <dl>
+        <div><dt>Type of file:</dt><dd data-file="type"></dd></div>
+        <div><dt>Miles version:</dt><dd data-file="version"></dd></div>
+        <div><dt>Size:</dt><dd data-file="size"></dd></div>
+        <div><dt data-file="counted"></dt><dd data-file="count"></dd></div>
+      </dl>
+      <hr class="win2k-separator">
+      <div class="verdict"><img src="shared/icons/check.svg" alt="" width="32" height="32"><div><p><strong data-file="verdict"></strong></p><p data-file="reason"></p></div></div>
+    </div>
+    <div class="win2k-tab-page" role="tabpanel" id="page-functions" aria-labelledby="tab-functions" hidden>
+      <p data-file="summary"></p>
+      <section class="win2k-listview functions" aria-label="Functions">
+        <table class="win2k-table"><thead><tr><th scope="col">Function</th><th scope="col">In OpenMiles</th></tr></thead><tbody></tbody></table>
+      </section>
+    </div>
+    <div class="win2k-buttons">
+      <a class="win2k-button win2k-default get" href="https://github.com/maci0/openmiles/releases/latest">Download</a>
+      <button type="button" class="win2k-button win2k-default show-build">Show the command</button>
+      <button type="button" class="win2k-button shut">Close</button>
+    </div>
+  </div>
+</dialog>
 </body>
 </html>

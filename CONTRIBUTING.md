@@ -295,9 +295,10 @@ table for every `-Dmss-version`.
 
 ## The website and the atlas
 
-<https://maci0.github.io/openmiles/> is built from `site/` and
-`docs/statemachines/` by `.github/workflows/pages.yml` on every push to `main`
-that touches them or `src/`. It needs [Bun](https://bun.sh) at the version in
+<https://maci0.github.io/openmiles/> is built from `site/`,
+`docs/statemachines/`, `docs/API_STATUS.md` and the export table in
+`src/main.zig` by `.github/workflows/pages.yml` on every push to `main` that
+touches those files or `src/`. It needs [Bun](https://bun.sh) at the version in
 `site/.bun-version`. From `site/`:
 
 ```bash

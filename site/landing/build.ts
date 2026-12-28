@@ -5,6 +5,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { SUBSYSTEMS } from "../atlas/subsystems.ts";
 import { RELEASES, type Release } from "./data.ts";
+import { exportTable } from "./exports.ts";
 
 const HERE = import.meta.dir;
 const BUILD = "zig build -Dtarget=x86-windows -Doptimize=ReleaseFast -Dmss-version=9";
@@ -45,13 +46,22 @@ async function bundle(entry: string, outDir: string): Promise<string> {
   return output.path.slice(output.path.lastIndexOf("/") + 1);
 }
 
-/** Build index.html and its two assets into `outDir`. */
+/** The table the file check reads, fetched only when somebody has a file to check. */
+async function exportsFile(outDir: string): Promise<string> {
+  const json = JSON.stringify(exportTable());
+  const name = `landing-${Bun.hash(json).toString(36)}.json`;
+  await Bun.write(join(outDir, name), json);
+  return name;
+}
+
+/** Build index.html and its assets into `outDir`. */
 export async function buildLanding(outDir: string): Promise<void> {
   await mkdir(outDir, { recursive: true });
   const { list, total } = topics();
   const slots: Record<string, string> = {
     style: await bundle("style.css", outDir),
     app: await bundle("app.ts", outDir),
+    exports: await exportsFile(outDir),
     versions: [...RELEASES].reverse().map(row).join("\n"),
     // One span an argument, so a line never breaks at a hyphen inside a flag.
     command: BUILD.split(" ").map((word) => `<span>${word}</span>`).join(" "),

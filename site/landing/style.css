@@ -54,6 +54,31 @@ h3 { font-size: var(--reading); }
 .log { height: 104px; margin-top: 6px; padding: 2px 4px; font: 12px/18px var(--win2k-font-mono); }
 .log li { display: flex; justify-content: space-between; gap: 12px; }
 
+/* Check a game */
+.check .win2k-drop { min-height: 104px; }
+.under { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; }
+.under .fine { margin: 0; }
+.under .win2k-button { flex: none; min-height: max(28px, var(--win2k-target)); padding-inline: 12px; }
+/* The dotted frame a drag draws, around the whole desktop. */
+.is-over body::after { content: ""; position: fixed; inset: 6px; z-index: 99; border: 2px dotted #fff; pointer-events: none; }
+
+.properties { width: min(440px, 100vw - 16px); max-width: none; font-size: var(--win2k-font-size); line-height: 1.4; }
+.sheet { padding: 6px; }
+.sheet .win2k-tab-page { min-height: 292px; padding: 12px; }
+.sheet .win2k-separator { margin-block: 10px; }
+.sheet .win2k-buttons { margin-top: 7px; }
+.file, .verdict { display: flex; align-items: center; gap: 14px; overflow-wrap: anywhere; }
+.verdict { align-items: flex-start; }
+.verdict img { flex: none; }
+.verdict p + p { margin-top: 4px; }
+.properties dl > div { display: grid; grid-template-columns: 112px minmax(0, 1fr); padding-block: 2px; }
+.properties dd { overflow-wrap: anywhere; }
+.functions { height: 212px; margin-top: 8px; overflow: auto; }
+.functions table { width: 100%; }
+.functions td { height: auto; padding-block: 2px; white-space: normal; vertical-align: top; overflow-wrap: anywhere; }
+.functions td:first-child { width: 55%; }
+.functions small { display: block; font-size: 12px; }
+
 /* Install */
 .install { width: auto; }
 .install .win2k-wizard-banner { display: grid; place-items: start center; padding-top: 28px; }
@@ -69,6 +94,7 @@ h4::before { content: counter(step) ". "; }
 .list tbody tr { position: relative; }
 .list tbody label::before { content: ""; position: absolute; inset: 0; }
 .js .list tbody tr:has(:checked) { background: var(--sys-sel); color: var(--sys-sel-text); forced-color-adjust: none; }
+.js .list tr:has(:checked) .win2k-label { color: inherit; }
 .list .win2k-label { position: static; min-width: 60px; }
 .list .win2k-label:has(> :focus-visible)::after { inset: 0; outline-color: var(--sys-window-text); }
 .list tr:has(:checked) .win2k-label::after { outline-color: var(--sys-sel-focus); }
@@ -76,7 +102,7 @@ h4::before { content: counter(step) ". "; }
 .command { display: flex; align-items: flex-start; gap: 6px; padding-top: 4px; }
 .command code { flex: 1; min-width: 0; font-size: 13px; line-height: 18px; }
 .command code span { display: inline-block; }
-html:not(.js) :is(.copy, .test .transport, .log, .list input) { display: none; }
+html:not(.js) :is(.copy, .test .transport, .log, .list input, .check, .with-js) { display: none; }
 
 /* Limits */
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 16px; }

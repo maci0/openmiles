@@ -35,7 +35,8 @@ file and the game plays through a current audio stack, on Windows or under
 The zip holds the MSS 9 build. Miles removed exports and changed argument
 counts between releases, so a game made for another version can fail to load it
 and needs [the build for that version](#targeting-an-mss-version). The version
-string of the original DLL says which one that is.
+string of the original DLL says which one that is;
+[Check a game](https://maci0.github.io/openmiles/#check) reads it in the browser.
 
 Still silent? [Turn on the debug log](#debug-logging) and read
 [what does not work](#what-does-not-work).
