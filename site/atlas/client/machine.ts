@@ -1,4 +1,5 @@
 // The running machine: controls, diagram, log and keyboard, all driven by one Sim.
+import { overflow } from "../../node_modules/win2kcss/src/js/overflow.ts";
 import { edgeClass, marksOf, rowClass } from "../marks.ts";
 import { keysPanel, logPanel, nowPanel, spoken, valuesPanel, why } from "../panel.ts";
 import type { Machine } from "../schema.ts";
@@ -133,11 +134,13 @@ export function runMachine(stage: HTMLElement, machine: Machine): void {
   }
 
   const playButton = find("[data-do=play]", stage);
+  let barOverflow: { update(): void } | undefined;
   function halt(): void {
     clearInterval(timer);
     timer = 0;
     playButton.setAttribute("aria-pressed", "false");
     find("span", playButton).textContent = "Play";
+    barOverflow?.update();
   }
   // Plays by itself, preferring the steps this run has taken least.
   function perform(): void {
@@ -155,6 +158,7 @@ export function runMachine(stage: HTMLElement, machine: Machine): void {
     if (sim.isFinal()) rewind(0);
     playButton.setAttribute("aria-pressed", "true");
     find("span", playButton).textContent = "Pause";
+    barOverflow?.update();
     perform();
     if (!sim.isFinal()) timer = window.setInterval(perform, TEMPO);
   }
@@ -299,6 +303,7 @@ export function runMachine(stage: HTMLElement, machine: Machine): void {
     try {
       await navigator.clipboard.writeText(url);
       label.textContent = "Copied";
+      barOverflow?.update();
       said.textContent = "A link that repeats this run is on the clipboard.";
     } catch {
       // The clipboard can be refused; the address bar has the link either way.
@@ -306,6 +311,7 @@ export function runMachine(stage: HTMLElement, machine: Machine): void {
     }
     setTimeout(() => {
       label.textContent = "Copy link";
+      barOverflow?.update();
     }, 1800);
   }
 
@@ -325,6 +331,12 @@ export function runMachine(stage: HTMLElement, machine: Machine): void {
   const full = stage.querySelector<HTMLElement>("[data-full]");
   if (full && document.fullscreenEnabled) full.hidden = false;
   document.addEventListener("fullscreenchange", () => full?.setAttribute("aria-pressed", String(document.fullscreenElement !== null)));
+  const bar = stage.querySelector<HTMLElement>(".win2k-overflow");
+  if (bar) {
+    barOverflow = overflow(bar);
+    barOverflow.update();
+    document.fonts.ready.then(() => barOverflow?.update());
+  }
 
   openRun();
   paint();

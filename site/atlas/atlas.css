@@ -9,7 +9,7 @@
 html { background: var(--sys-face); scroll-padding: 12px 0; }
 body {
   display: grid;
-  grid-template: "head head" auto "tree pane" minmax(0, 1fr) "foot foot" auto / 272px minmax(0, 1fr);
+  grid-template: "head head" auto "tree pane" minmax(0, 1fr) "foot foot" auto / 292px minmax(0, 1fr);
   gap: 0 4px;
   min-height: 100dvh;
   padding: 2px;
@@ -68,12 +68,13 @@ footer.page p { max-width: 90ch; margin-top: 8px; }
 
 .list td { padding-block: 4px; vertical-align: top; }
 .list thead th { padding-block: 2px; z-index: 5; }
+.list thead th:has(> button) { padding-block: 0; }
 /* An anchor stops below the column headings, which stay in view. */
 .list tbody, .list tr { scroll-margin-top: 28px; }
 .list tbody tr:not(.over):hover { background: color-mix(in srgb, var(--sys-sel) 9%, transparent); }
 .machines { margin-top: 14px; }
 .machines thead th:first-child { width: 26%; }
-.machines thead th:nth-child(n+2):nth-child(-n+4) { width: 74px; text-align: right; }
+.machines thead th:nth-child(n+2):nth-child(-n+4) { width: 92px; text-align: right; }
 .machines td[data-unit] { text-align: right; }
 .machines tr:not(.over) > td:first-child { padding-left: 28px; }
 .machines .over th { padding: 16px 6px 3px; border-bottom: 1px solid var(--rule); }
@@ -253,8 +254,6 @@ footer.page p { max-width: 90ch; margin-top: 8px; }
   .app { padding: 6px 4px; }
   .is-running .diagram.for-wide, .overview.is-cut.for-wide { display: none; }
   .diagram.for-tall, .overview.is-cut.for-tall { display: block; }
-  .view .win2k-tool span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .stage > .win2k-toolbar > .win2k-separator { display: none; }
   .panel { display: flex; align-items: stretch; }
   .log button { grid-template-columns: 3ch minmax(0, 1fr) minmax(0, 1fr); }
   .log button > :last-child { grid-column: 2 / -1; }

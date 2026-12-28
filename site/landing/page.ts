@@ -1,4 +1,4 @@
-import { menuButton } from "../node_modules/win2kcss/src/js/menu.js";
+import { menuButton } from "../node_modules/win2kcss/src/js/menu.ts";
 import { Deck } from "./deck.ts";
 import { type LogLine, Player, type View } from "./player.ts";
 import { CALLS, type Call } from "./sample.ts";
@@ -72,10 +72,14 @@ function startSound(): void {
 
   const deck = new Deck(() => requestLoop(import.meta.url));
   const player = new Player(deck, show, write);
-  const scope = new Scope(find<HTMLCanvasElement>(".scope"), () => {
-    const { phase } = player.view();
-    return { analyser: deck.analyser, mode: phase === "playing" ? "live" : phase === "paused" ? "hold" : "rest" };
-  });
+  const scope = new Scope(
+    find<HTMLCanvasElement>(".scope"),
+    () => {
+      const { phase } = player.view();
+      return { analyser: deck.analyser, mode: phase === "playing" ? "live" : phase === "paused" ? "hold" : "rest" };
+    },
+    { meter: find<HTMLMeterElement>(".level"), label: find<HTMLElement>(".level-text") },
+  );
 
   const isCall = (value: string | undefined): value is Call => CALLS.some((call) => call === value);
   play.addEventListener("click", () => player.toggle());

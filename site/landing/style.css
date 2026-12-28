@@ -42,7 +42,10 @@ h3 { font-size: var(--reading); }
 .actions .win2k-button { min-width: 108px; min-height: max(28px, var(--win2k-target)); }
 
 /* Sound test */
-.scope { display: block; width: 100%; height: 84px; background: var(--win2k-sunken), #000; }
+.meters { display: flex; gap: 6px; }
+.meters .scope { flex: 1; min-width: 0; }
+.meters .win2k-gauge { flex: none; height: 84px; }
+.scope { display: block; width: 100%; height: 84px; background: var(--win2k-sunken), var(--win2k-graph-grid), #000; }
 .transport { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 10px 0; }
 .transport .win2k-button { min-width: 0; min-height: max(28px, var(--win2k-target)); }
 .play:not(.is-playing) img + img, .play.is-playing img:first-child { display: none; }
@@ -98,7 +101,6 @@ html:not(.js) :is(.copy, .test .transport, .log, .list input) { display: none; }
 .win2k-taskbar { position: fixed; inset: auto 0 0; }
 .win2k-task { flex-basis: 136px; }
 .win2k-tray { font-family: var(--win2k-font-mono); }
-.win2k-tray .win2k-tool { min-height: 0; }
 
 @media (min-width: 1220px) {
   .desk { display: grid; }

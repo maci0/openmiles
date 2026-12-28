@@ -14,6 +14,7 @@ export class Scope {
   constructor(
     private readonly canvas: HTMLCanvasElement,
     private readonly source: () => { analyser: AnalyserNode | undefined; mode: Mode },
+    private readonly gauge?: { meter: HTMLMeterElement; label: HTMLElement },
   ) {
     this.pen = must(canvas.getContext("2d"));
     new ResizeObserver(() => this.fit()).observe(canvas);
@@ -54,17 +55,26 @@ export class Scope {
   }
 
   private draw(): void {
-    const { pen, canvas } = this;
+    const { pen, canvas, gauge } = this;
     const { clientWidth: width, clientHeight: height } = canvas;
     const middle = Math.round(height / 2);
-    pen.fillStyle = "#000";
-    pen.fillRect(0, 0, width, height);
+    pen.clearRect(0, 0, width, height);
     pen.fillStyle = "#00ff00";
     pen.fillRect(0, middle, width, 1);
+    let peak = 0;
     this.levels.forEach((level, i) => {
+      if (level > peak) peak = level;
       const reach = Math.round(level * (middle - 4));
       pen.fillRect(i * (BAR + GAP), middle - reach, BAR, reach * 2 + 1);
     });
+    if (gauge) {
+      const pct = Math.min(100, Math.round(peak * 100));
+      if (gauge.meter.value !== pct) {
+        gauge.meter.value = pct;
+        gauge.meter.setAttribute("value", String(pct));
+        gauge.label.textContent = `${pct}%`;
+      }
+    }
   }
 }
 

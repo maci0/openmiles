@@ -1,3 +1,5 @@
+import { sortable } from "../../node_modules/win2kcss/src/js/table.ts";
+import { tooltips } from "../../node_modules/win2kcss/src/js/tooltip.ts";
 import { html } from "../html.ts";
 import type { Machine } from "../schema.ts";
 import { type Item, search } from "../search.ts";
@@ -85,7 +87,18 @@ function startPane(pane: HTMLElement): void {
   if (!location.hash && getComputedStyle(pane).overflowY === "auto") pane.focus({ preventScroll: true });
 }
 
+function startSortable(table: HTMLTableElement): void {
+  for (const th of table.querySelectorAll<HTMLTableCellElement>("thead th[data-sort]")) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = th.textContent;
+    th.replaceChildren(button);
+  }
+  sortable(table);
+}
+
 const get = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector);
+tooltips();
 const theme = get<HTMLButtonElement>("[data-theme-toggle]");
 if (theme) startTheme(theme);
 const contents = get("#contents");
@@ -103,6 +116,8 @@ const suggest = get("[data-suggest]");
 if (missing && suggest) startMissing(missing, suggest);
 const sift = get("[data-sift]");
 if (sift) startSift(sift);
+const table = get<HTMLTableElement>("table[data-sortable]");
+if (table) startSortable(table);
 const stage = get("[data-stage]");
 const data = get("#machine")?.textContent;
 if (stage && data) runMachine(stage, JSON.parse(data) as Machine);

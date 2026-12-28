@@ -52,7 +52,10 @@
 <section class="win2k-window test" id="test" aria-labelledby="test-title">
   <div class="win2k-titlebar"><img src="shared/icons/speaker.svg" alt="" width="16" height="16"><h2 class="win2k-titlebar-text" id="test-title">Sound test</h2></div>
   <div class="body">
-    <canvas class="win2k-sunken scope" aria-hidden="true"></canvas>
+    <div class="meters">
+      <canvas class="win2k-sunken scope" aria-hidden="true"></canvas>
+      <div class="win2k-gauge"><meter class="level" min="0" max="100" value="0" aria-label="Output level"></meter><output class="level-text">0%</output></div>
+    </div>
     <div class="transport">
       <button type="button" class="win2k-button play"><img src="shared/icons/play.svg" alt="" width="16" height="16"><img src="shared/icons/pause.svg" alt="" width="16" height="16"><span class="play-label">Play</span></button>
       <button type="button" class="win2k-button" data-call="stop"><img src="shared/icons/stop.svg" alt="" width="16" height="16">Stop</button>
@@ -62,7 +65,7 @@
     <p class="meaning" role="status">Never played. Miles calls that done.</p>
     <ol class="win2k-listbox log" aria-label="Calls made so far"></ol>
     <p class="fine">A model of the DLL's sample handle and a loop written for this page, both running in your browser. It is not the DLL.</p>
-    <noscript><p class="fine">The sound test needs JavaScript. The rest of the page does not.</p></noscript>
+    <noscript><p class="win2k-callout fine">The sound test needs JavaScript. The rest of the page does not.</p></noscript>
   </div>
 </section>
 

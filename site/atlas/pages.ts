@@ -65,7 +65,7 @@ ${s.machine && html`<link rel="preload" href="${go("shared/fonts/arimo.woff2")}"
 <body${s.lost && raw(' class="lost"')} data-atlas="${go("atlas/")}">
 ${!s.lost && html`<a class="skip win2k-button" href="#main">Skip to the content</a>`}
 <header class="head">
-<div class="win2k-titlebar"><img src="${go("shared/brand/icon.svg")}" alt="" width="16" height="16"><span class="win2k-titlebar-text">State machine atlas - OpenMiles</span><a class="win2k-titlebar-btn win2k-close" href="${go("")}" aria-label="Close and go to the OpenMiles page" title="Close"></a></div>
+<div class="win2k-titlebar"><img src="${go("shared/brand/icon.svg")}" alt="" width="16" height="16"><span class="win2k-titlebar-text">State machine atlas - OpenMiles</span><a class="win2k-titlebar-btn win2k-close" href="${go("")}" aria-label="Close and go to the OpenMiles page" data-tooltip="Close"></a></div>
 <div class="win2k-toolbar">
 <nav aria-label="Atlas"><button type="button" class="win2k-tool narrow" popovertarget="contents">${icon("book")}Contents</button>${NAV.map((n, i) => html`<a class="win2k-tool${i === 0 && " wide"}" href="${go(n.path)}"${here(n.path)}>${icon(n.icon)}${n.label}</a>`)}</nav>
 <div class="find" data-find hidden><label for="find">Search</label><input id="find" class="win2k-edit" type="search" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="found" aria-autocomplete="list" aria-keyshortcuts="/"><div id="found" class="win2k-listbox found" role="listbox" aria-label="Results" hidden></div></div>
@@ -107,12 +107,12 @@ function lineOf(c: Context, t: Transition): number {
 const tool = (action: Markup, label: string, icon: string, on = "") => html`<button type="button" class="win2k-tool" ${action}>${image("../../", icon)}${on && image("../../", on)}<span>${label}</span></button>`;
 
 function toolbar(): Markup {
-  return html`<div class="win2k-toolbar" data-tools hidden>
+  return html`<div class="win2k-toolbar win2k-overflow" data-tools hidden>
 <div role="group" aria-label="Run">${tool(raw('data-do="play" aria-pressed="false"'), "Play", "play", "pause")}${tool(raw('data-do="back"'), "Back", "undo")}${tool(raw('data-do="reset"'), "Reset", "refresh")}${tool(raw('data-do="sound" aria-pressed="false"'), "Sound", "speaker")}</div>
 <span class="win2k-separator"></span>
-<div role="group" aria-label="View" class="view">${tool(raw('data-zoom="in" title="Zoom in (+)"'), "Zoom in", "zoom-in")}${tool(raw('data-zoom="out" title="Zoom out (-)"'), "Zoom out", "zoom-out")}${tool(raw('data-zoom="fit" title="Show the whole diagram (F)"'), "Fit", "zoom-fit")}${tool(raw("data-full hidden"), "Full screen", "display")}</div>
+<div role="group" aria-label="View" class="view">${tool(raw('data-zoom="in" data-tooltip="Zoom in (+)"'), "Zoom in", "zoom-in")}${tool(raw('data-zoom="out" data-tooltip="Zoom out (-)"'), "Zoom out", "zoom-out")}${tool(raw('data-zoom="fit" data-tooltip="Show the whole diagram (F)"'), "Fit", "zoom-fit")}${tool(raw("data-full hidden"), "Full screen", "display")}</div>
 <span class="win2k-separator"></span>
-<div role="group" aria-label="Share">${tool(raw('data-share title="Copy a link that repeats this run"'), "Copy link", "copy")}</div>
+<div role="group" aria-label="Share">${tool(raw('data-share data-tooltip="Copy a link that repeats this run"'), "Copy link", "copy")}</div>
 </div>`;
 }
 
@@ -132,7 +132,7 @@ function machinePage(c: Context, d: Drawn, i: number): Page {
 <section class="stage" data-stage aria-label="Run ${m.title}">
 ${toolbar()}
 <div class="win2k-sunken sheet" data-view>${diagram(m, d.wide, marks, "for-wide")}${diagram(m, d.tall, marks, "for-tall")}</div>
-<div class="panel"><noscript><p>Running the machine needs JavaScript. The tables below hold everything it knows.</p></noscript><fieldset class="win2k-groupbox"><legend>Current state</legend><div data-now>${nowPanel(sim)}</div></fieldset><fieldset class="win2k-groupbox"><legend>Events</legend><div data-keys>${keysPanel(sim)}</div></fieldset><div data-values>${valuesPanel(sim)}</div></div>
+<div class="panel"><noscript><p class="win2k-callout">Running the machine needs JavaScript. The tables below hold everything it knows.</p></noscript><fieldset class="win2k-groupbox"><legend>Current state</legend><div data-now>${nowPanel(sim)}</div></fieldset><fieldset class="win2k-groupbox"><legend>Events</legend><div data-keys>${keysPanel(sim)}</div></fieldset><div data-values>${valuesPanel(sim)}</div></div>
 <div class="win2k-listbox log" data-log role="group" aria-label="Log">${logPanel(sim)}</div>
 </section>
 </div>
@@ -214,7 +214,7 @@ function indexPage(c: Context): Page {
 <div class="page">
 <h1>State machine atlas</h1>
 <p class="prose">How every handle, voice, queue and thread in OpenMiles behaves: ${plural(machines.length, "machine")} with ${states} and ${steps}, each step cited to its line of source. Open a machine to see its diagram and run it.</p>
-<table class="win2k-table list machines"><thead><tr><th scope="col">Name</th><th scope="col">States</th><th scope="col">Steps</th><th scope="col">Findings</th><th scope="col">Summary</th></tr></thead>${groups(c.drawn).map((g) => html`<tbody id="${g.sub.id}"><tr class="over"><th colspan="5" scope="rowgroup"><div>${image("../", g.sub.icon)}<h2>${g.sub.name}</h2> <span>${g.sub.about}</span></div></th></tr>${g.machines.map(row)}</tbody>`)}</table>
+<table class="win2k-table list machines" data-sortable><thead><tr><th scope="col" data-sort>Name</th><th scope="col" data-sort>States</th><th scope="col" data-sort>Steps</th><th scope="col" data-sort>Findings</th><th scope="col">Summary</th></tr></thead>${groups(c.drawn).map((g) => html`<tbody id="${g.sub.id}"><tr class="over"><th colspan="5" scope="rowgroup"><div>${image("../", g.sub.icon)}<h2>${g.sub.name}</h2> <span>${g.sub.about}</span></div></th></tr>${g.machines.map(row)}</tbody>`)}</table>
 </div>`;
   return shell(c, {
     path: "atlas/",
