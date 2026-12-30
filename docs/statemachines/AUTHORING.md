@@ -1,8 +1,6 @@
-# Authoring state machines
+# Authoring State Machines
 
-One machine per file: `docs/statemachines/data/<subsystem>/<id>.json`. The
-atlas site and its tests read these files; nothing here is generated from the
-library, so every claim cites the code that makes it true.
+One file per machine: `docs/statemachines/data/<subsystem>/<id>.json`. Every claim cites the code that makes it true.
 
 ```jsonc
 {
@@ -36,20 +34,10 @@ library, so every claim cites the code that makes it true.
 ```
 
 Rules:
-
-- `src.at` is a substring that occurs exactly once in `src.file`, so line
-  numbers are resolved at build time and never go stale. The build fails when
-  the text is gone or ambiguous. Every transition has a `src`.
-- `sources[].symbol` is a `fn`, type or constant name in that file, optionally
-  `Type.name`.
-- `variables[].role` is `input` (the reader sets it), `internal` or `output`;
-  `type` is `int` or `bool` (`init` 0 or 1).
-- Guards and actions use integers, declared variables, `true`/`false`,
-  `+ - * / %`, comparisons, `&& || !` and parentheses. An action is `name = expr`.
-- `from: "*"` leaves every non-final state. `from: "*", to: "*"` with an event
-  is an internal step: actions run, the state stays.
-- A transition without an `event` is taken automatically. `choice` states have
-  only eventless exits, and their guards must cover every case.
-- Every state is reachable, every event is used, every `doc` is a sentence.
-- Model what the code does, not what the original SDK documented. Where they
-  differ, say so in `findings`.
+- `src.at` must occur exactly once in `src.file` (resolved at build time; missing/ambiguous fails); required on every transition.
+- `sources[].symbol`: `fn`, type, or constant name (optionally `Type.name`).
+- `variables[]`: `role` is `input`/`internal`/`output`; `type` is `int` or `bool` (`init` 0/1).
+- Expressions: ints, variables, `true`/`false`, `+ - * / %`, comparisons, `&& || !`, `()`; actions are `name = expr`.
+- `from: "*"` matches all non-final states; `from: "*", to: "*"` with an event runs actions in place.
+- Eventless transitions fire automatically; `choice` states have only eventless exits with exhaustive guards.
+- Every state reachable, every event used, every `doc` is a sentence. Model actual code; note SDK divergences in `findings`.
